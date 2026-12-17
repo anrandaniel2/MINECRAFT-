@@ -306,12 +306,13 @@ pub(super) fn settle_passed_through_vehicle(
 }
 
 /// Publishes retained physics while the shared presentation source resolves visual overrides.
+///
+/// The eased server aim advances the physical aim the next tick predicts from, and is consumed
+/// here so it publishes once; it never turns the view. Local look turns the camera every frame
+/// while the packet's aim trails that input by a round trip, so writing it once per tick snapped
+/// the camera back and read as rotation quantized to the tick.
 fn publish_physics_view(physics: &mut LocalPhysicsController, view: &mut LocalViewPose) {
-    if let Some([yaw, pitch]) = physics.take_eased_rotation() {
-        view.set_rotation(crate::runtime::telemetry::bedrock_camera_rotation(
-            yaw, pitch,
-        ));
-    }
+    let _ = physics.take_eased_rotation();
     if let (Some(eye), Some(feet)) = (
         physics.render_eye_position(),
         physics.render_feet_position(),
@@ -338,8 +339,9 @@ mod tests {
         }
     }
 
+    /// The eased server aim is consumed by publication and never turns the camera.
     #[test]
-    fn physics_view_publishes_eased_aim_once_without_overwriting_later_mouse_input() {
+    fn physics_view_publishes_the_eased_aim_without_replacing_local_look() {
         let position = [0.5, 2.620_01, 0.5];
         let mut physics = super::LocalPhysicsController::default();
         physics.reanchor_network_position(position, 100, true);
@@ -352,15 +354,19 @@ mod tests {
         );
         assert!(frame.blocked.is_none(), "{:?}", frame.blocked);
         let mut view = super::LocalViewPose::default();
+        let look_rotation = crate::runtime::telemetry::bedrock_camera_rotation(35.0, 12.0);
+        view.set_rotation(look_rotation);
         super::publish_physics_view(&mut physics, &mut view);
-        assert!(view.rotation().abs_diff_eq(
-            crate::runtime::telemetry::bedrock_camera_rotation(30.0, 10.0),
-            0.0001
-        ));
-        let mouse_rotation = crate::runtime::telemetry::bedrock_camera_rotation(35.0, 12.0);
-        view.set_rotation(mouse_rotation);
-        super::publish_physics_view(&mut physics, &mut view);
-        assert_eq!(view.rotation(), mouse_rotation);
+        assert_eq!(
+            view.rotation(),
+            look_rotation,
+            "a packet aim that trails local look must not turn the camera"
+        );
+        assert_eq!(
+            physics.take_eased_rotation(),
+            None,
+            "publication consumes the eased aim once"
+        );
     }
 
     /// One forward walking frame under `settings` with no sprint key input.
