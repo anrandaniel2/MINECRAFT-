@@ -284,7 +284,7 @@ impl FrameBudget {
         row.push_str("Pacing: ");
         match pacing.rate {
             Some(rate) => write!(row, "cap {:.1} Hz", rate.millihertz() as f64 / 1_000.0)?,
-            None => row.push_str("cap none")?,
+            None => row.push_str("cap none"),
         }
         row.push_str(if pacing.display_sync {
             " | display sync"
