@@ -93,6 +93,12 @@ jobs:
             echo "CINNABAR_ANDROID_KEY_PASSWORD=$key_password"
             [[ ${#type[@]} -eq 0 ]] || echo "CINNABAR_ANDROID_KEYSTORE_TYPE=${type[0]}"
           } >> "$GITHUB_ENV"
+          # A store that does not open with this password fails here, not after the whole build.
+          if [[ ${#type[@]} -eq 0 ]]; then
+            keytool -list -keystore "$keystore" -storepass "$store_password" > /dev/null
+          else
+            keytool -list -keystore "$keystore" -storetype "${type[0]}" -storepass "$store_password" > /dev/null
+          fi
       - name: Build the APK
         run: |
           set -o pipefail
