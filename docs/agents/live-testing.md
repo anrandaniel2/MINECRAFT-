@@ -241,9 +241,16 @@ variable, which is what a player needs to find a bottleneck on their own device.
 While its rows are on screen, the overlay turns aggregate sampling on for the
 session and claims the one-second interval itself, so no `CINNABAR_STAGE_PROFILE`
 record is written. Each row names a stage with its milliseconds per rendered frame
-and its share of the measured window, followed by a limiter row that names the
-display wait, the GPU frame or the dominant CPU stage, and the session's slow-frame
-counts. Overlapping spans are attribution, not additive time, and the window's own
+and its share of the measured window, followed by the rows that decide between the
+candidates: `Cycle` splits the interval's average frame into the deliberate pacing
+wait, the main frame and the time neither span covers, which is where a loop that
+the client does not pace waits for a refresh or for the render thread to take the
+handed frame; `Threads` reports the render frame, the newest GPU frame, the world
+service's worker time and how long reclaiming the stream blocked the frame; and
+`Pacing` names the cadence cap, whether present waits for the display and whether
+the wait spins. A limiter row then names the display wait, the GPU frame or the
+dominant CPU stage, and the session's slow-frame counts. Overlapping spans are
+attribution, not additive time, and the window's own
 length is printed because a claimed interval can be longer than a second. The
 debug key plus `1` toggles the rows and plus `2` cycles how many stages they show;
 hiding the overlay restores the sampling state the session started with, because
@@ -267,8 +274,10 @@ changing gameplay. `render_frame` is render-world time excluding drawable acquis
 `input_age` runs from the update's start, where input is sampled, to the end of its render
 extraction. `input_pacing_wait` is the deliberate main-thread delay before the next input sample, until the
 later of its frame-rate cadence slot and the predicted render-thread completion;
-`frame_pacing_lateness` is how far past that deadline the wait woke. `CINNABAR_INPUT_PACING=0`
-stops only the render-completion delay; a frame-rate cap still applies.
+`frame_pacing_lateness` is how far past that deadline the wait woke. A display-synchronized
+present spends part of the render frame waiting for the refresh, so there is no completion
+delay while it is in effect: the display paces the render thread and the cadence alone delays
+input. `CINNABAR_INPUT_PACING=0` stops every delay, and a frame-rate cap still applies.
 `world_service` is the world-stream service thread's polling time between frames, recorded
 at reclaim; it overlaps extraction and pacing and is not main-thread time. Trace exports
 show it as a background-work counter at receipt, not a continuous execution span.

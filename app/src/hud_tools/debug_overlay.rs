@@ -285,6 +285,7 @@ struct DebugContext<'w, 's> {
     camera_settings: Option<Res<'w, CameraSettingsAuthority>>,
     display: Option<Res<'w, crate::present_mode::DisplayRefresh>>,
     profiler: Option<Res<'w, RuntimeStageProfiler>>,
+    pacing: Option<Res<'w, render::FramePacing>>,
     focus: Option<Res<'w, client_state::CursorFocus>>,
     driven: Option<Res<'w, client_state::DrivenInput>>,
     window: Query<'w, 's, (&'static Window, &'static CursorOptions), With<PrimaryWindow>>,
@@ -339,6 +340,7 @@ fn publish_debug_overlay(
         wants_budget,
         time.elapsed(),
     );
+    state.frame_budget.set_pacing(context.pacing.as_deref().copied());
 
     update_debug_visuals(
         state.show_chunk_borders,

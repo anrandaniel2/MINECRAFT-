@@ -528,6 +528,42 @@ fn fifo_completion_does_not_delay_input_for_a_predicted_gpu_backlog() {
     }
 }
 
+/// A refresh-locked present makes the render median span a whole refresh, so predicting
+/// completion from it would delay input by most of one and settle on whole refreshes.
+#[test]
+fn synchronized_presentation_does_not_wait_for_predicted_render_completion() {
+    for display_sync in [false, true] {
+        let clock = FakeClock::new();
+        let pacer = InputPacer::new(clock.clone(), true);
+        pacer.update_started();
+        let mut main = World::new();
+        main.init_resource::<FramePacing>();
+        main.insert_resource(FramePacing {
+            display_sync,
+            ..Default::default()
+        });
+        {
+            let mut state = pacer.state();
+            for _ in 0..HISTORY {
+                state.model.main.record(ms(4.0));
+                state.model.render.record(ms(15.0));
+            }
+        }
+        clock.advance(ms(4.0));
+        let handed = clock.now();
+        pacer.handoff(&mut main, &mut World::new(), &mut |_, _| {});
+        assert_eq!(
+            clock.now() - handed,
+            if display_sync {
+                Duration::ZERO
+            } else {
+                ms(15.0) - ms(4.0) - MARGIN
+            },
+            "a refresh-locked present must not add a completion wait"
+        );
+    }
+}
+
 #[test]
 fn drawable_wait_does_not_inflate_gpu_feeding_work() {
     let clock = FakeClock::new();

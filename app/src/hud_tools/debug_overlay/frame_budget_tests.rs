@@ -2,6 +2,8 @@ use super::frame_budget::{
     FrameBudget, MAX_ROWS, ROW_CHOICES, per_frame, sampled_window, share,
 };
 use super::lines::Column;
+use render::FramePacing;
+use render_model::FrameRate;
 use render_scene::{
     RuntimeStage, RuntimeStageProfileSnapshot, RuntimeStageProfiler, RuntimeStageSample,
 };
@@ -47,6 +49,13 @@ fn rows(budget: &FrameBudget) -> Vec<String> {
     column.finish()
 }
 
+/// The one row a test expects, so row order stays free to change.
+fn row_with<'a>(rows: &'a [String], prefix: &str) -> &'a str {
+    rows.iter()
+        .find(|row| row.starts_with(prefix))
+        .unwrap_or_else(|| panic!("no row starts with {prefix:?} in {rows:?}"))
+}
+
 /// CPU stages rank by wall time, while GPU passes stay in the separate GPU row.
 #[test]
 fn the_budget_ranks_cpu_stages_and_skips_gpu_passes() {
@@ -61,7 +70,9 @@ fn the_budget_ranks_cpu_stages_and_skips_gpu_passes() {
         ],
     ));
     let rows = rows(&budget);
-    assert_eq!(rows.len(), 6);
+    // The header, three stages, the cycle and threads splits, the limiter, the hitches and
+    // the pacing policy.
+    assert_eq!(rows.len(), 9);
     assert!(rows[1].starts_with(" main_frame"));
     assert!(rows[2].starts_with(" main_update"));
     assert!(rows[3].starts_with(" ui_preparation"));
@@ -80,9 +91,9 @@ fn the_ranking_keeps_only_the_slowest_rows() {
         .map(|(index, stage)| (stage, sample(10, index as f64 + 1.0)))
         .collect();
     budget.rank(&profile(Duration::from_secs(1), &stages));
-    // The header, one row per retained stage, the limiter and the hitch counters.
+    // The header, one row per retained stage and the five summary rows.
     let rows = rows(&budget);
-    assert_eq!(rows.len(), MAX_ROWS + 3);
+    assert_eq!(rows.len(), MAX_ROWS + 6);
     let slowest = stages[stages.len() - 1].0.name();
     assert!(rows[1].starts_with(&format!(" {slowest}")));
     // Totals rise by one millisecond per stage, so the last kept row holds the fifth.
@@ -129,14 +140,13 @@ fn rows_report_the_ranking_and_the_limiter() {
         ],
     ));
     let rows = rows(&budget);
-    assert_eq!(rows.len(), 5);
+    assert_eq!(rows.len(), 8);
     assert!(rows[0].starts_with("Frame CPU: 1.00 s, 50 frames"));
     assert!(rows[1].starts_with(" main_frame"));
     assert!(rows[1].contains("8.00 ms/f"));
     assert!(rows[1].contains("40%"));
     assert!(rows[2].starts_with(" main_update"));
-    assert!(rows[3].starts_with("Limiter: "));
-    assert!(rows[4].starts_with("Hitches: "));
+    assert!(row_with(&rows, "Limiter: ").contains("CPU "));
 }
 
 /// Waiting for the display outranks a cheap CPU frame in the limiter verdict.
@@ -150,7 +160,7 @@ fn a_display_wait_is_named_instead_of_the_cpu_work() {
             (RuntimeStage::InputPacingWait, sample(60, 900.0)),
         ],
     ));
-    assert!(rows(&budget)[3].contains("waiting 15.00 ms/f"));
+    assert!(row_with(&rows(&budget), "Limiter: ").contains("waiting 15.00 ms/f"));
 
     budget.record_gpu(Duration::from_millis(40));
     budget.rank(&profile(
@@ -160,7 +170,77 @@ fn a_display_wait_is_named_instead_of_the_cpu_work() {
             (RuntimeStage::MainUpdate, sample(60, 120.0)),
         ],
     ));
-    assert!(rows(&budget)[3].contains("GPU 40.00 ms/f over CPU 2.00 ms/f"));
+    let limiter = rows(&budget);
+    let limiter = row_with(&limiter, "Limiter: ");
+    assert!(limiter.contains("GPU 40.00 ms/f over CPU 2.00 ms/f"), "{limiter}");
+}
+
+/// The cycle row splits the interval's average frame into its measured spans and the rest.
+#[test]
+fn the_cycle_row_splits_the_average_frame() {
+    let mut budget = enabled_budget();
+    // Twenty frames in a second are 50 ms each: 30 ms waiting, 15 ms of frame, 5 ms elsewhere.
+    budget.rank(&profile(
+        Duration::from_secs(1),
+        &[
+            (RuntimeStage::MainFrame, sample(20, 300.0)),
+            (RuntimeStage::InputPacingWait, sample(20, 600.0)),
+        ],
+    ));
+    let rows = rows(&budget);
+    let cycle = row_with(&rows, "Cycle: ");
+    assert!(cycle.contains("50.00 ms (20.0 fps)"), "{cycle}");
+    assert!(cycle.contains("wait 30.00"), "{cycle}");
+    assert!(cycle.contains("main 15.00"), "{cycle}");
+    assert!(cycle.contains("other 5.00"), "{cycle}");
+}
+
+/// The threads row reports the helpers per frame and how long reclaim blocked the frame.
+#[test]
+fn the_threads_row_reports_the_worker_and_the_reclaim() {
+    let mut budget = enabled_budget();
+    budget.rank(&profile(
+        Duration::from_secs(1),
+        &[
+            (RuntimeStage::MainFrame, sample(50, 500.0)),
+            (RuntimeStage::RenderFrame, sample(50, 400.0)),
+            (RuntimeStage::WorldService, sample(50, 150.0)),
+            (RuntimeStage::WorldServiceReclaim, sample(50, 50.0)),
+        ],
+    ));
+    let rows = rows(&budget);
+    let threads = row_with(&rows, "Threads: ");
+    assert!(threads.contains("render 8.00"), "{threads}");
+    assert!(threads.contains("service 3.00"), "{threads}");
+    assert!(threads.contains("reclaim 1.00"), "{threads}");
+}
+
+/// The pacing row names the policy the pacer applied, which explains a deliberate wait.
+#[test]
+fn the_pacing_row_names_the_policy_the_pacer_applied() {
+    let mut budget = enabled_budget();
+    budget.rank(&profile(
+        Duration::from_secs(1),
+        &[(RuntimeStage::MainFrame, sample(60, 60.0))],
+    ));
+    assert_eq!(row_with(&rows(&budget), "Pacing: "), "Pacing: unavailable");
+
+    budget.set_pacing(Some(FramePacing {
+        rate: FrameRate::from_hz(60),
+        precise: true,
+        display_sync: true,
+    }));
+    let rows = rows(&budget);
+    let pacing = row_with(&rows, "Pacing: ");
+    assert!(pacing.contains("cap 60.0 Hz"), "{pacing}");
+    assert!(pacing.contains("display sync"), "{pacing}");
+    assert!(pacing.contains("precise"), "{pacing}");
+
+    budget.set_pacing(Some(FramePacing::default()));
+    let rows = rows(&budget);
+    let pacing = row_with(&rows, "Pacing: ");
+    assert!(pacing.contains("cap none"), "{pacing}");
+    assert!(pacing.contains("free running"), "{pacing}");
 }
 
 /// Hiding the rows stops sampling, and a session that sampled already keeps sampling.

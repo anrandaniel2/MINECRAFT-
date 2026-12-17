@@ -820,7 +820,9 @@ fn begin_gpu_frame(
     let Some(mut timestamps) = timestamps else {
         return;
     };
-    timestamps.pass_detail = profiler.enabled()
+    // Only the per-second record needs every pass timed; the debug overlay's own rows read
+    // whole-frame spans and one detailed frame per refresh.
+    timestamps.pass_detail = (profiler.enabled() && profiler.claims_report_interval())
         || timestamps.ui_categories
         || categories.is_some()
         || detail.is_some_and(|detail| detail.0);

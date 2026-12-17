@@ -9,6 +9,7 @@ use std::{
     time::Duration,
 };
 
+use render::FramePacing;
 use render_scene::{
     RuntimeStage, RuntimeStageProfileSnapshot, RuntimeStageProfiler, RuntimeStageSample,
     SlowFrameCounts,
@@ -28,6 +29,8 @@ pub(super) const ROW_CHOICES: [usize; 3] = [6, 10, MAX_ROWS];
 const MAIN_FRAME: usize = RuntimeStage::MainFrame as usize;
 const PACING_WAIT: usize = RuntimeStage::InputPacingWait as usize;
 const RENDER_FRAME: usize = RuntimeStage::RenderFrame as usize;
+const WORLD_SERVICE: usize = RuntimeStage::WorldService as usize;
+const WORLD_SERVICE_RECLAIM: usize = RuntimeStage::WorldServiceReclaim as usize;
 
 /// The last claimed sampling interval, ranked by wall time, and the rows it formats.
 pub(super) struct FrameBudget {
@@ -39,6 +42,8 @@ pub(super) struct FrameBudget {
     /// The newest GPU frame's own span, which usually trails the CPU stages by a few frames.
     gpu: Option<Duration>,
     hitches: Option<SlowFrameCounts>,
+    /// The presentation policy the pacer applied to the interval's frames.
+    pacing: Option<FramePacing>,
     rows: usize,
     shown: bool,
     /// Whether a profiler was offered since the overlay opened.
@@ -62,6 +67,7 @@ impl Default for FrameBudget {
             frames: 0,
             gpu: None,
             hitches: None,
+            pacing: None,
             rows: ROW_CHOICES[0],
             shown: true,
             profiler: false,
@@ -145,6 +151,11 @@ impl FrameBudget {
         self.rank(&snapshot);
     }
 
+    /// Records the policy the pacer is applying, which the client's presentation owns.
+    pub(super) fn set_pacing(&mut self, pacing: Option<FramePacing>) {
+        self.pacing = pacing;
+    }
+
     /// Orders the interval's CPU stages by wall time and keeps its frame count.
     pub(super) fn rank(&mut self, snapshot: &RuntimeStageProfileSnapshot) {
         self.samples = snapshot.samples;
@@ -221,14 +232,69 @@ impl FrameBudget {
                 Ok(())
             });
         }
+        column.push_with(|row| self.write_cycle(row));
+        column.push_with(|row| self.write_threads(row));
         column.push_with(|row| self.write_limiter(row));
         column.push_with(|row| self.write_hitches(row));
+        column.push_with(|row| self.write_pacing(row));
     }
 
     /// Reports the newest GPU frame for tests that need a verdict without a renderer.
     #[cfg(test)]
     pub(super) fn record_gpu(&mut self, gpu: Duration) {
         self.gpu = Some(gpu);
+    }
+
+    /// Splits the interval's average frame into its deliberate wait, its frame and the rest.
+    ///
+    /// Neither measured span covers the rest, so it is where a loop that the client does not
+    /// pace waits for a refresh or for the render thread to take the handed frame.
+    fn write_cycle(&self, row: &mut String) -> fmt::Result {
+        if self.frames == 0 || self.interval.is_zero() {
+            row.push_str("Cycle: unavailable");
+            return Ok(());
+        }
+        let period = self.interval.as_secs_f64() * 1_000.0 / self.frames as f64;
+        let wait = per_frame(self.samples[PACING_WAIT].total, self.frames);
+        let main = per_frame(self.samples[MAIN_FRAME].total, self.frames);
+        let other = (period - wait - main).max(0.0);
+        let fps = 1_000.0 / period;
+        write!(row, "Cycle: {period:.2} ms ({fps:.1} fps)")?;
+        write!(row, " | wait {wait:.2} | main {main:.2} | other {other:.2}")
+    }
+
+    /// The helpers' per-frame cost, next to how long reclaiming the stream blocked the frame.
+    fn write_threads(&self, row: &mut String) -> fmt::Result {
+        let gpu = self.gpu.map_or(0.0, |gpu| gpu.as_secs_f64() * 1_000.0);
+        write!(
+            row,
+            "Threads: render {:.2} | gpu {gpu:.2} | service {:.2} | reclaim {:.2}",
+            per_frame(self.samples[RENDER_FRAME].total, self.frames),
+            per_frame(self.samples[WORLD_SERVICE].total, self.frames),
+            per_frame(self.samples[WORLD_SERVICE_RECLAIM].total, self.frames)
+        )
+    }
+
+    /// Names the presentation policy the interval ran under, which explains a deliberate wait.
+    fn write_pacing(&self, row: &mut String) -> fmt::Result {
+        let Some(pacing) = self.pacing else {
+            row.push_str("Pacing: unavailable");
+            return Ok(());
+        };
+        row.push_str("Pacing: ");
+        match pacing.rate {
+            Some(rate) => write!(row, "cap {:.1} Hz", rate.millihertz() as f64 / 1_000.0)?,
+            None => row.push_str("cap none")?,
+        }
+        row.push_str(if pacing.display_sync {
+            " | display sync"
+        } else {
+            " | free running"
+        });
+        if pacing.precise {
+            row.push_str(" | precise");
+        }
+        Ok(())
     }
 
     /// Names the resource the interval waited on, from the stages it measured.

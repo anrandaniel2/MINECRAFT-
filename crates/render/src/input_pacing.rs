@@ -67,7 +67,8 @@ pub struct FramePacing {
     pub rate: Option<FrameRate>,
     /// Spins briefly before each desktop deadline for precision; only worth a core while focused.
     pub precise: bool,
-    /// Display-synchronized presentation owns GPU backpressure instead of queue prediction.
+    /// Display-synchronized presentation owns the frame interval: the refresh bounds the
+    /// queue and the render thread's own wait, so neither is predicted here.
     pub display_sync: bool,
 }
 
@@ -271,6 +272,8 @@ struct PacerState {
     finished: u64,
     cadence: Option<Cadence>,
     precise: bool,
+    /// Whether present waits for the display, which then paces the render thread itself.
+    display_sync: bool,
 }
 
 /// Shared between the main-thread handoff and the render thread's frame markers.
@@ -315,6 +318,7 @@ impl InputPacer {
         let mut state = self.state();
         let at = self.nanos(state.update_started.unwrap_or_else(|| self.clock.now()));
         state.precise = pacing.precise;
+        state.display_sync = pacing.display_sync;
         #[cfg(any(target_os = "macos", test))]
         state.gpu.set_display_sync(pacing.display_sync);
         state.cadence = pacing.rate.map(|rate| {
@@ -404,7 +408,7 @@ impl InputPacer {
         inner(main, render);
         let handed = self.clock.now();
         self.prepare_wait(*main.resource::<FramePacing>());
-        let (update_started, delay, handed_frame, cadence, precise, gpu_ready) = {
+        let (update_started, delay, handed_frame, cadence, precise, display_sync, gpu_ready) = {
             let mut state = self.state();
             state.handed += 1;
             let update_started = state.update_started.take();
@@ -430,6 +434,7 @@ impl InputPacer {
                 state.handed,
                 cadence,
                 state.precise,
+                state.display_sync,
                 gpu_ready,
             )
         };
@@ -441,7 +446,12 @@ impl InputPacer {
                 handed.saturating_duration_since(started),
             );
         }
-        let render_ready = (self.enabled && !delay.is_zero()).then(|| handed + delay);
+        // A synchronized present blocks the render thread until the refresh, so the render
+        // median already spans one. Waiting `delay` on top of that hands the next frame over
+        // after the following refresh has begun, and the loop settles on whole refresh
+        // intervals instead of the display's own cadence.
+        let render_ready =
+            (self.enabled && !display_sync && !delay.is_zero()).then(|| handed + delay);
         let Some(deadline) = cadence.max(render_ready).max(gpu_ready) else {
             return;
         };
