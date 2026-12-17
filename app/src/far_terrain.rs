@@ -498,6 +498,17 @@ pub(crate) fn feed_far_terrain(
     {
         stream.set_full_detail_radius(full_detail);
     }
+    // The vertical render distance bounds meshing to a window around the camera; resident
+    // block data stays so mining, collisions and lighting never depend on the window.
+    let vertical = i32::from(video.vertical_render_distance_sections);
+    if world
+        .stream
+        .as_ref()
+        .is_some_and(|stream| stream.vertical_mesh_window() != vertical)
+        && let Some(stream) = world.stream.as_mut()
+    {
+        stream.set_vertical_mesh_window(vertical);
+    }
     if far.source_revision
         != world
             .stream

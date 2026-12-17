@@ -60,6 +60,10 @@ pub use settings::{
     MIN_RENDER_SCALE_PERCENT, MOTION_BLUR_REFERENCE_FPS, MotionBlurQuality, RenderDistanceDefaults,
     RenderDistanceDevice, RenderMode, SmaaMode, UserSettings, VideoSettings, ViewBobbing,
 };
+pub use settings::{
+    DEFAULT_VERTICAL_RENDER_DISTANCE_SECTIONS, MAX_VERTICAL_RENDER_DISTANCE_SECTIONS,
+    MIN_VERTICAL_RENDER_DISTANCE_SECTIONS,
+};
 pub use text::{
     BedrockColor, ColorDescriptor, FONT_ASCENT_TEXELS, FONT_DESIGN_PIXEL_TEXELS, FONT_INK_TEXELS,
     FORMATTING_COLORS, FormattingPalette, GlyphQuad, MAX_GLYPHS_PER_LAYOUT, MAX_TEXT_SPANS,

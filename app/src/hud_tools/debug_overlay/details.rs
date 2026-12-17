@@ -74,11 +74,19 @@ impl DebugContext<'_, '_> {
         } else {
             "far terrain off"
         };
+        let sections = stream.vertical_mesh_window();
+        let vertical = if sections == i32::MAX {
+            "all".to_owned()
+        } else {
+            format!("+/-{sections}")
+        };
         match stream.full_detail_radius() {
             Some(radius) => lines.left.push(format_args!(
-                "LOD: full detail within {radius} chunks | {far}"
+                "LOD: full detail within {radius} chunks | vertical {vertical} | {far}"
             )),
-            None => lines.left.push(format_args!("LOD: every chunk at full detail | {far}")),
+            None => lines.left.push(format_args!(
+                "LOD: every chunk at full detail | vertical {vertical} | {far}"
+            )),
         }
         lines.left.push(format_args!(
             "Entities: {} tracked",

@@ -198,6 +198,13 @@ impl Default for UserSettings {
     }
 }
 
+/// Sections above and below the camera that keep terrain geometry by default.
+pub const DEFAULT_VERTICAL_RENDER_DISTANCE_SECTIONS: u8 = 24;
+/// The smallest vertical render distance: one section above and below the camera.
+pub const MIN_VERTICAL_RENDER_DISTANCE_SECTIONS: u8 = 1;
+/// The largest vertical render distance, which covers a full vanilla column.
+pub const MAX_VERTICAL_RENDER_DISTANCE_SECTIONS: u8 = 24;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct VideoSettings {
     pub horizontal_fov_degrees: f32,
@@ -214,6 +221,10 @@ pub struct VideoSettings {
     pub smaa_mode: SmaaMode,
     pub ui_scale: f32,
     pub render_distance_chunks: u8,
+    /// Sections above and below the camera that keep terrain geometry. The data stays
+    /// resident so mining and collisions are unaffected; only meshing, uploads and the GPU
+    /// arena are bounded by it. The default covers the whole column.
+    pub vertical_render_distance_sections: u8,
     pub chunk_occlusion_culling: bool,
     pub brightness: f32,
     pub render_mode: RenderMode,
@@ -261,6 +272,7 @@ impl Default for VideoSettings {
             smaa_mode: DEFAULT_SMAA_MODE,
             ui_scale: 1.0,
             render_distance_chunks: MIN_RENDER_DISTANCE_CHUNKS,
+            vertical_render_distance_sections: DEFAULT_VERTICAL_RENDER_DISTANCE_SECTIONS,
             chunk_occlusion_culling: render_api::DEFAULT_CHUNK_OCCLUSION_CULLING,
             brightness: 0.5,
             render_mode: RenderMode::Vanilla,

@@ -58,6 +58,8 @@ impl SettingsOptions {
             ui::MotionBlurQuality::from_index(self.value(MOTION_BLUR_OPTION.id));
         settings.video.smaa_mode = ui::SmaaMode::from_value(self.value(SMAA_OPTION.id));
         settings.video.render_distance_chunks = self.value(SettingId::RenderDistance) as u8;
+        settings.video.vertical_render_distance_sections =
+            self.value(SettingId::VerticalRenderDistance) as u8;
         settings.video.chunk_occlusion_culling = self.value(SettingId::ChunkOcclusionCulling) != 0;
         settings.video.view_bobbing =
             ui::ViewBobbing::from_value(self.value(SettingId::ViewBobbing));

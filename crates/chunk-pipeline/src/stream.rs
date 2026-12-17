@@ -478,6 +478,8 @@ pub struct WorldStream {
     local_player_chunk: Option<ChunkKey>,
     far_terrain: far_summaries::FarTerrainFeed,
     full_detail: full_detail::FullDetail,
+    /// Sections above and below the camera that may be meshed; `i32::MAX` keeps the column.
+    vertical_mesh_window: i32,
     near_drawn: near_drawn::NearDrawn,
     stats: WorldStreamStats,
 }

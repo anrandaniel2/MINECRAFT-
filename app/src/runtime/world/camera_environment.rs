@@ -39,12 +39,18 @@ pub(crate) fn update_camera_medium(
         return;
     };
     // The hint is extracted whenever it counts as changed, so a steady view does not rewrite it.
+    // The arena only ever holds sections inside the vertical meshing window.
+    let column_sections = stream
+        .dimension_range(stream.current_dimension())
+        .map_or(0, |range| range.sub_chunk_count);
+    let windowed_sections = match usize::try_from(stream.vertical_mesh_window()) {
+        Ok(window) => column_sections.min(window.saturating_mul(2).saturating_add(1)),
+        Err(_) => column_sections,
+    };
     arena_hint.set_if_neq(
         render_scene::chunk::capacity::ChunkArenaCapacityHint::for_view(
             (stream.render_distance_blocks() / 16.0) as usize,
-            stream
-                .dimension_range(stream.current_dimension())
-                .map_or(0, |range| range.sub_chunk_count),
+            windowed_sections,
         ),
     );
     let position = camera.translation.to_array();

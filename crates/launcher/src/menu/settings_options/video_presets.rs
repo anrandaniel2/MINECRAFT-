@@ -67,6 +67,12 @@ const PRESET_OPTIONS: &[PresetOption] = &[
             },
         ],
     },
+    // Performance halves the meshed vertical column; Balanced and Quality keep the default,
+    // which covers every section of a vanilla column.
+    PresetOption {
+        id: SettingId::VerticalRenderDistance,
+        values: [Fixed(8), Default, Default],
+    },
     PresetOption {
         id: SettingId::Msaa,
         values: [

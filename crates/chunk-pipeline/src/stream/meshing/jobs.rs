@@ -73,7 +73,28 @@ impl WorldStream {
                 })
         };
         woken.append(&mut self.mesh_jobs.refresh.take_woken());
+        // Meshing keeps a vertical window around the camera. Sections outside it stay pending,
+        // so descending or climbing meshes them on the next poll without a new revision.
+        let window = self.vertical_mesh_window;
+        let camera_section_y = floor_to_i32(camera_position[1]).div_euclid(16);
+        // A camera outside the dimension (a loading or spectator pose) keeps every section, so
+        // the world is meshed before the camera arrives.
+        let camera_inside = self
+            .authority
+            .dimension_range(self.authority.current_dimension())
+            .is_none_or(|range| {
+                let count = i32::try_from(range.sub_chunk_count).unwrap_or(i32::MAX);
+                let base = range.base_sub_chunk_y;
+                let end = base.saturating_add(count);
+                camera_section_y >= base && camera_section_y < end
+            });
+        let admits_vertically = |key: SubChunkKey| {
+            !camera_inside || window == i32::MAX || (key.y - camera_section_y).abs() <= window
+        };
         let probe = |key| {
+            if !admits_vertically(key) {
+                return None;
+            }
             let pending = self.mesh_jobs.pending.get(&key).copied()?;
             (self.mesh_requires_geometry(key)
                 && !self.mesh_jobs.in_flight.contains_key(&key)
@@ -753,4 +774,22 @@ fn requires_geometry(
         && terrain
             .sub_chunk(key)
             .is_none_or(|source| !classifier.is_sub_chunk_air(&source))
+}
+
+impl WorldStream {
+    /// Sections above and below the camera that may hold terrain geometry; `i32::MAX` keeps
+    /// every section of the column, which is the default and today's behaviour.
+    pub const fn vertical_mesh_window(&self) -> i32 {
+        self.vertical_mesh_window
+    }
+
+    /// Bounds meshing, uploads and the GPU arena to a vertical window around the camera.
+    /// Resident block data is untouched, so collisions, mining and lighting are unaffected.
+    pub fn set_vertical_mesh_window(&mut self, sections: i32) {
+        let sections = sections.max(0);
+        if self.vertical_mesh_window == sections {
+            return;
+        }
+        self.vertical_mesh_window = sections;
+    }
 }
