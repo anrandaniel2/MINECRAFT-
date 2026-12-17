@@ -49,6 +49,37 @@ impl DebugContext<'_, '_> {
             optional_radius(stats.received_radius_chunks),
             optional_radius(stats.publisher_radius_chunks)
         ));
+        // Terrain triangles are two per packed cube or liquid quad; `visible` counts only the
+        // sections the visibility cache keeps, so the pair shows what detail culling saves.
+        let mut quads = 0_usize;
+        let mut visible_quads = 0_usize;
+        for chunk in self.chunks.iter() {
+            let section = chunk.quad_count() + chunk.liquid_quads().len();
+            quads += section;
+            if self
+                .visibility
+                .as_deref()
+                .is_none_or(|cache| cache.is_visible(chunk.key()))
+            {
+                visible_quads += section;
+            }
+        }
+        lines.left.push(format_args!(
+            "Triangles: {} visible / {} resident ({quads} quads)",
+            visible_quads * 2,
+            quads * 2
+        ));
+        let far = if stream.far_terrain_enabled() {
+            "far terrain on"
+        } else {
+            "far terrain off"
+        };
+        match stream.full_detail_radius() {
+            Some(radius) => lines.left.push(format_args!(
+                "LOD: full detail within {radius} chunks | {far}"
+            )),
+            None => lines.left.push(format_args!("LOD: every chunk at full detail | {far}")),
+        }
         lines.left.push(format_args!(
             "Entities: {} tracked",
             stream.authority().actor_count()

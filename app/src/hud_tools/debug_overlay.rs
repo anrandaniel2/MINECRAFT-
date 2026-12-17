@@ -290,6 +290,7 @@ struct DebugContext<'w, 's> {
     focus: Option<Res<'w, client_state::CursorFocus>>,
     driven: Option<Res<'w, client_state::DrivenInput>>,
     window: Query<'w, 's, (&'static Window, &'static CursorOptions), With<PrimaryWindow>>,
+    chunks: Query<'w, 's, &'static render_scene::ChunkRenderInstance>,
 }
 
 /// Publish sampled diagnostics only while the overlay is visible.
