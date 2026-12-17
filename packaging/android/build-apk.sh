@@ -9,7 +9,8 @@
 # CINNABAR_ANDROID_PROFILE picks the Cargo profile (release).
 # CINNABAR_ANDROID_PROFILEABLE=true permits shell profiling and retains native debug symbols.
 # Signing uses CINNABAR_ANDROID_KEYSTORE and CINNABAR_ANDROID_KEY_ALIAS with passwords in
-# CINNABAR_ANDROID_STORE_PASSWORD and CINNABAR_ANDROID_KEY_PASSWORD, else a generated test key.
+# CINNABAR_ANDROID_STORE_PASSWORD and CINNABAR_ANDROID_KEY_PASSWORD, and CINNABAR_ANDROID_KEYSTORE_TYPE
+# when the keystore's type is not implied by its extension, else a generated test key.
 set -euo pipefail
 
 here="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -108,7 +109,9 @@ fi
 apk_variant=""
 [[ "$profileable" != true ]] || apk_variant=-profileable
 apk="$out/$product-$version$apk_variant-$abi.apk"
-"$build_tools/apksigner" sign --ks "$keystore" --ks-key-alias "$key_alias" \
+keystore_type=()
+[[ -z "${CINNABAR_ANDROID_KEYSTORE_TYPE:-}" ]] || keystore_type=(--ks-type "$CINNABAR_ANDROID_KEYSTORE_TYPE")
+"$build_tools/apksigner" sign --ks "$keystore" ${keystore_type[@]+"${keystore_type[@]}"} --ks-key-alias "$key_alias" \
     --ks-pass env:CINNABAR_ANDROID_STORE_PASSWORD --key-pass env:CINNABAR_ANDROID_KEY_PASSWORD \
     --out "$apk" "$out/aligned.apk"
 "$build_tools/apksigner" verify "$apk"

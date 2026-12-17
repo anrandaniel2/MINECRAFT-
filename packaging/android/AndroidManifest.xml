@@ -23,6 +23,7 @@
         <activity
             android:name=".BootstrapActivity"
             android:exported="true"
+            android:keepScreenOn="true"
             android:screenOrientation="sensorLandscape"
             android:configChanges="orientation|keyboard|keyboardHidden|screenSize|smallestScreenSize|screenLayout|uiMode|density|navigation">
             <intent-filter>
@@ -33,6 +34,7 @@
         <activity
             android:name=".CinnabarActivity"
             android:windowSoftInputMode="adjustNothing"
+            android:keepScreenOn="true"
             android:exported="false"
             android:launchMode="singleTask"
             android:screenOrientation="sensorLandscape"

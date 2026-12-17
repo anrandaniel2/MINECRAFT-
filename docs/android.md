@@ -40,10 +40,19 @@ ANDROID_HOME=/path/to/sdk bash packaging/android/build-apk.sh
 adb install target/android/Cinnabar-*-arm64-v8a.apk
 ```
 
-Without `CINNABAR_ANDROID_KEYSTORE` the script signs with a test key in `target/android`. The
-Android CI workflow builds a test APK for pull requests that change `packaging/android/` or the
-release workflow, every six hours and on manual runs, and attaches it to the run. Each run uses its own key, so
-uninstall an earlier build (which clears its data) before installing a newer one.
+Without `CINNABAR_ANDROID_KEYSTORE` the script signs with a test key in `target/android`, which
+differs every run. Set `CINNABAR_ANDROID_KEYSTORE_TYPE` when the keystore's type is not implied by
+its file extension.
+
+The Android CI workflow builds a test APK for push, for pull requests that change
+`packaging/android/` or the release workflow, every six hours and on manual runs, and attaches it
+to the run. It keeps one signing identity across runs, so `adb install -r` updates an installed
+build in place instead of demanding an uninstall: it signs with the release keystore secret when
+the repository defines `CINNABAR_ANDROID_KEYSTORE_BASE64`, and otherwise with the sideload key
+committed at `packaging/android/sideload-release.p12` (PKCS12, alias `cinnabar`, password
+`cinnabar-sideload`, both public in `.github/workflows/android.yml`). That committed key is not a
+secret: it only pins the identity of sideloaded test builds, which anyone can rebuild. An
+installed build signed with a per-run key still has to be uninstalled once.
 
 ## Profile an optimized APK
 

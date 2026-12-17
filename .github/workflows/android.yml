@@ -1,8 +1,9 @@
 name: Android
 
 # Builds the experimental arm64 APK for Android packaging/release workflow changes, on CI's schedule and on
-# demand, so the Android target keeps compiling. The APK is signed with a throwaway key per run;
-# installing a later build means uninstalling first.
+# demand, so the Android target keeps compiling. The APK keeps one signing identity across runs, so a later
+# build installs over an earlier one: the release keystore secret when the repository has it, else the
+# sideload key committed in `packaging/android/`.
 on:
   push:
     branches:
@@ -60,6 +61,38 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends librsvg2-bin cmake ninja-build gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
+      - name: Install the signing identity
+        env:
+          # A fork or a pull request request from one cannot read secrets; the committed sideload key
+          # then keeps the identity stable so builds still update each other.
+          KEYSTORE_BASE64: ${{ secrets.CINNABAR_ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.CINNABAR_ANDROID_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.CINNABAR_ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.CINNABAR_ANDROID_KEY_PASSWORD }}
+        run: |
+          umask 077
+          keystore="$RUNNER_TEMP/cinnabar-signing.keystore"
+          if [[ -n "$KEYSTORE_BASE64" ]]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
+            alias_name="${KEY_ALIAS:-cinnabar}"
+            store_password="$KEYSTORE_PASSWORD"
+            key_password="${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
+            type=()
+          else
+            cp packaging/android/sideload-release.p12 "$keystore"
+            alias_name=cinnabar
+            store_password=cinnabar-sideload
+            key_password=cinnabar-sideload
+            type=(PKCS12)
+          fi
+          : "${store_password:?the keystore needs a store password}"
+          {
+            echo "CINNABAR_ANDROID_KEYSTORE=$keystore"
+            echo "CINNABAR_ANDROID_KEY_ALIAS=$alias_name"
+            echo "CINNABAR_ANDROID_STORE_PASSWORD=$store_password"
+            echo "CINNABAR_ANDROID_KEY_PASSWORD=$key_password"
+            [[ ${#type[@]} -eq 0 ]] || echo "CINNABAR_ANDROID_KEYSTORE_TYPE=${type[0]}"
+          } >> "$GITHUB_ENV"
       - name: Build the APK
         run: |
           set -o pipefail
