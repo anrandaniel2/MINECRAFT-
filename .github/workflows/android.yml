@@ -61,7 +61,15 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends librsvg2-bin cmake ninja-build gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
       - name: Build the APK
-        run: bash packaging/android/build-apk.sh
+        run: |
+          set -o pipefail
+          bash packaging/android/build-apk.sh 2>&1 | tee /tmp/build.log
+      - name: Report the first build errors
+        if: failure()
+        run: |
+          grep -E '^(error(\[E[0-9]+\])?:|  --> )' /tmp/build.log | head -n 40 | while IFS= read -r line; do
+            echo "::error title=cargo::${line}"
+          done
       - uses: actions/upload-artifact@v7
         with:
           name: cinnabar-android-arm64
