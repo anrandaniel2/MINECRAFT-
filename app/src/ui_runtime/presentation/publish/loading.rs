@@ -25,6 +25,27 @@ pub(super) struct LoadingObservation {
     clippy::print_stderr,
     reason = "the CINNABAR_LOADING_MILESTONE marker line is emitted on stderr"
 )]
+/// How long a still-streaming spawn view may hold the entry before the player is let in anyway,
+/// so a server that never completes one cannot strand the loading screen.
+const SPAWN_VIEW_HOLD_MILLIS: u64 = 20_000;
+
+/// Whether a spawn view that is still streaming holds the entry.
+///
+/// Entering while the view streams drops the player onto the few columns already loaded, where
+/// movement is blocked until the rest arrives. Holding the entry instead means they can move the
+/// moment they arrive. The hold expires after [`SPAWN_VIEW_HOLD_MILLIS`], and a world that
+/// reports no cohort at all (a local world, whose spawn streams after initialization) never
+/// holds.
+fn holds_for_spawn_view(
+    cohort_target_complete: Option<bool>,
+    loading_wait_millis: Option<u64>,
+    transferring: bool,
+) -> bool {
+    !transferring
+        && loading_wait_millis.is_some_and(|waited| waited < SPAWN_VIEW_HOLD_MILLIS)
+        && cohort_target_complete == Some(false)
+}
+
 pub(super) fn prepare_loading(
     client_world: &mut ClientWorld,
     fatal_error: &mut Option<String>,
@@ -70,6 +91,13 @@ pub(super) fn prepare_loading(
             });
     let loading = presentation.startup_mut().probe_enabled(connected);
     let transferring = client_world.dimension_transfer.active();
+    let spawn_view_streaming = holds_for_spawn_view(
+        observation
+            .cohort
+            .map(chunk_pipeline::CohortProgress::target_is_complete),
+        presentation.startup().loading_wait_millis(),
+        transferring,
+    );
     let local_terrain_ready = loading
         && client_world.stream.as_ref().is_some_and(|stream| {
             if transferring {
@@ -117,7 +145,8 @@ pub(super) fn prepare_loading(
                 {
                     false
                 }
-            } || !observation.pipelines_ready
+            } || spawn_view_streaming
+                || !observation.pipelines_ready
                 || client_world.dimension_transfer.waiting_for_switch()
                 || (client_world.dimension_transfer.active() && !local_terrain_ready),
         },
@@ -173,3 +202,29 @@ fn record_transfer_send_error(fatal_error: &mut Option<String>, error: PacketSen
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod tests {
+    use super::{SPAWN_VIEW_HOLD_MILLIS, holds_for_spawn_view};
+
+    /// A server whose spawn view is still streaming holds entry, so the player arrives able to
+    /// move, but the hold expires rather than stranding a server that never finishes.
+    #[test]
+    fn a_streaming_spawn_view_holds_the_entry_until_it_expires() {
+        assert!(holds_for_spawn_view(Some(false), Some(0), false));
+        assert!(!holds_for_spawn_view(Some(false), Some(SPAWN_VIEW_HOLD_MILLIS), false));
+        assert!(!holds_for_spawn_view(Some(true), Some(0), false));
+        assert!(
+            !holds_for_spawn_view(Some(false), Some(1_500), true),
+            "a dimension transfer streams its own destination"
+        );
+        assert!(
+            !holds_for_spawn_view(None, Some(0), false),
+            "a local world's spawn streams after initialization"
+        );
+        assert!(
+            !holds_for_spawn_view(Some(false), None, false),
+            "nothing is held before the loading screen starts"
+        );
+    }
+}

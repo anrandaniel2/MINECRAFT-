@@ -15,7 +15,8 @@ pub struct StartupReadinessInput {
     pub cohort_target_complete: bool,
     pub stream_work_drained: bool,
     pub render_work_drained: bool,
-    /// A consent decision the player must make before entering the world.
+    /// A reason to hold the entry the world cannot satisfy itself: a consent decision the player
+    /// must make, or terrain the client waits to have streamed before letting them move.
     pub world_entry_held: bool,
 }
 
@@ -23,6 +24,8 @@ pub struct StartupReadinessInput {
 pub struct StartupPresentationState {
     session_generation: Option<u64>,
     loading_started_millis: Option<u64>,
+    /// How long this session's loading screen has been up, as of the last observation.
+    loading_elapsed_millis: Option<u64>,
     frame_generation_baseline: u64,
     readiness_frame_baseline: Option<u64>,
     released: bool,
@@ -97,6 +100,9 @@ impl StartupPresentationState {
         } else if session_changed {
             self.loading_started_millis = Some(now_millis);
         }
+        self.loading_elapsed_millis = self
+            .loading_started_millis
+            .map(|started| now_millis.saturating_sub(started));
         let was_released = self.released && !session_changed;
         let released = self.observe(input);
         if !released || was_released {
@@ -196,12 +202,22 @@ impl StartupPresentationState {
         self.released
     }
 
+    /// Milliseconds this session's loading screen has been up for, once it started.
+    ///
+    /// Callers that hold the entry for more terrain read it before observing, so they see the
+    /// previous frame's wait rather than a value the current observation has not settled yet.
+    #[must_use]
+    pub const fn loading_wait_millis(self) -> Option<u64> {
+        self.loading_elapsed_millis
+    }
+
     pub const fn probe_enabled(self, connected: bool) -> bool {
         connected && !self.released
     }
 
     fn reset(&mut self, frame_generation: u64) {
         self.session_generation = None;
+        self.loading_elapsed_millis = None;
         self.frame_generation_baseline = frame_generation;
         self.readiness_frame_baseline = None;
         self.released = false;
