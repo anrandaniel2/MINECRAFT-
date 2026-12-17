@@ -195,7 +195,7 @@ fn native_leaf_faces_keep_block_local_uvs_and_clamped_edges_on_every_face() {
 }
 
 #[test]
-fn isotropic_ordinary_cube_faces_keep_independent_positions_and_repeatable_meshes() {
+fn isotropic_ordinary_cube_faces_merge_and_meshes_repeat() {
     let placements = (5..9)
         .flat_map(|x| (5..9).map(move |z| ([x, 8, z], 2)))
         .collect::<Vec<_>>();
@@ -219,15 +219,10 @@ fn isotropic_ordinary_cube_faces_keep_independent_positions_and_repeatable_meshe
                 .iter()
                 .filter(|quad| quad.face() == Face::PositiveY)
                 .collect::<Vec<_>>();
-            if flags != 0 {
-                assert_eq!(top.len(), placements.len());
-                assert!(
-                    top.iter()
-                        .all(|quad| quad.width() == 1 && quad.height() == 1)
-                );
-            } else {
-                assert!(top.iter().any(|quad| quad.width() > 1 || quad.height() > 1));
-            }
+            // Isotropic quarter-turns are resolved per quad from its first block, so the slab
+            // merges into one top face whether or not the material carries the flag.
+            assert_eq!(top.len(), 1);
+            assert_eq!((top[0].width(), top[0].height()), (4, 4));
         }
     }
 }

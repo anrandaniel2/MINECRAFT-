@@ -1,5 +1,5 @@
 #[test]
-fn positional_materials_keep_one_cell_per_quad_on_every_cube_face() {
+fn weighted_variants_merge_into_one_quad_per_face() {
     let base = RuntimeAssets::diagnostic();
     let texture = TextureRef::new(1, 0).unwrap();
     let mut page = base.texture_array().clone();
@@ -43,28 +43,33 @@ fn positional_materials_keep_one_cell_per_quad_on_every_cube_face() {
         ..Default::default()
     };
     let sub = uniform(1);
-    for positional in [true, false] {
-        if !positional {
-            overlay.materials[0].variation_start = 0;
-            overlay.materials[0].variation_count = 0;
-        }
-        let assets = base.with_block_overlay(1, &overlay).unwrap();
-        let mesh = mesh_sub_chunk(
-            &classifier(),
-            &assets,
-            NetworkIdMode::Sequential,
-            &Neighbourhood::empty(),
-            &sub,
-        );
-        assert_eq!(mesh.quad_count(), if positional { 6 * 16 * 16 } else { 6 });
-        if positional {
-            assert!(
-                mesh.quads()
-                    .iter()
-                    .all(|q| q.width() == 1 && q.height() == 1)
-            );
-        }
-    }
+    // Weighted variants are resolved per quad by the renderer, so a weighted material merges
+    // into one greedy quad per face exactly like an unvaried one.
+    let assets = base.with_block_overlay(1, &overlay).unwrap();
+    let mesh = mesh_sub_chunk(
+        &classifier(),
+        &assets,
+        NetworkIdMode::Sequential,
+        &Neighbourhood::empty(),
+        &sub,
+    );
+    assert_eq!(mesh.quad_count(), 6);
+    assert!(
+        mesh.quads()
+            .iter()
+            .all(|q| q.width() == 16 && q.height() == 16)
+    );
+    overlay.materials[0].variation_start = 0;
+    overlay.materials[0].variation_count = 0;
+    let unvaried = base.with_block_overlay(1, &overlay).unwrap();
+    let plain = mesh_sub_chunk(
+        &classifier(),
+        &unvaried,
+        NetworkIdMode::Sequential,
+        &Neighbourhood::empty(),
+        &sub,
+    );
+    assert_eq!(plain.quad_count(), mesh.quad_count());
 }
 
 #[test]

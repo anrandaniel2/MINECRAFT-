@@ -339,17 +339,17 @@ pub(crate) fn greedy_slice(
             let material_id = resolver.face_material(origin, origin_entry, face);
             let lighting = lighting_scratch[v * SIDE + u];
             let material = output.materials[material_id as usize];
-            // Each isotropic face owns its block-position hash. Merging even
-            // identical material/light records would repeat one block's UVs.
-            let positional = material.variation_count > 1
-                || material.flags & assets::MATERIAL_FLAG_ISOTROPIC != 0
-                // Native leaf faces have block-local rotations and clamped
-                // atlas edges. A merged quad would stretch/clamp its mask.
-                || material.flags & assets::MATERIAL_FLAG_NATIVE_LEAF_COLOUR != 0
+            // Native leaf faces have block-local rotations and clamped
+            // atlas edges. A merged quad would stretch/clamp its mask.
+            let positional = material.flags & assets::MATERIAL_FLAG_NATIVE_LEAF_COLOUR != 0
                 // Mixed biomes vary tint per block; one-block faces let the renderer blend
                 // it once per face rather than once per pixel.
                 || (output.split_tinted_faces
                     && material.flags & assets::MATERIAL_FLAG_TINT_MASK != 0);
+            // Weighted texture variants and isotropic quarter-turns are deliberately not
+            // positional: the renderer resolves both from the quad's first block and repeats
+            // that choice across the run, so merging trades per-cell variation for quads.
+            // The atlas still tiles once per block across a merged quad.
 
             let shifted = rows[v] >> u;
             let binary_width = (!shifted).trailing_zeros() as usize;
