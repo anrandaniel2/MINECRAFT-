@@ -245,8 +245,12 @@ and its share of the measured window, followed by the rows that decide between t
 candidates: `Cycle` splits the interval's average frame into the deliberate pacing
 wait, the main frame and the time neither span covers, which is where a loop that
 the client does not pace waits for a refresh or for the render thread to take the
-handed frame; `Threads` reports the render frame, the newest GPU frame, the world
-service's worker time and how long reclaiming the stream blocked the frame; and
+handed frame; `Handoff` is the window between `Last` and the frame reaching the render
+thread, which `input_age` includes but `main_frame` does not, next to how long the
+render thread was busy, so a window no longer than that is the pipeline waiting for
+the display and a longer one is main-thread extraction; `Threads` reports the render
+frame, the newest GPU frame, the world service's worker time and how long reclaiming
+the stream blocked the frame; and
 `Pacing` names the cadence cap, whether present waits for the display and whether
 the wait spins. A limiter row then names the display wait, the GPU frame or the
 dominant CPU stage, and the session's slow-frame counts. Overlapping spans are

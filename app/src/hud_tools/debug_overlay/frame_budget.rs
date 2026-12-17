@@ -29,6 +29,8 @@ pub(super) const ROW_CHOICES: [usize; 3] = [6, 10, MAX_ROWS];
 const MAIN_FRAME: usize = RuntimeStage::MainFrame as usize;
 const PACING_WAIT: usize = RuntimeStage::InputPacingWait as usize;
 const RENDER_FRAME: usize = RuntimeStage::RenderFrame as usize;
+const INPUT_AGE: usize = RuntimeStage::InputAge as usize;
+const SURFACE_PREPARATION: usize = RuntimeStage::SurfacePreparation as usize;
 const WORLD_SERVICE: usize = RuntimeStage::WorldService as usize;
 const WORLD_SERVICE_RECLAIM: usize = RuntimeStage::WorldServiceReclaim as usize;
 
@@ -233,6 +235,7 @@ impl FrameBudget {
             });
         }
         column.push_with(|row| self.write_cycle(row));
+        column.push_with(|row| self.write_handoff(row));
         column.push_with(|row| self.write_threads(row));
         column.push_with(|row| self.write_limiter(row));
         column.push_with(|row| self.write_hitches(row));
@@ -261,6 +264,25 @@ impl FrameBudget {
         let fps = 1_000.0 / period;
         write!(row, "Cycle: {period:.2} ms ({fps:.1} fps)")?;
         write!(row, " | wait {wait:.2} | main {main:.2} | other {other:.2}")
+    }
+
+    /// The window between `Last` and the handoff, which the input's age includes.
+    ///
+    /// `main_frame` ends at `Last`, so `input_age` is that frame plus everything extraction and
+    /// the handoff take. Comparing the window with the render thread's own busy time separates
+    /// the two: a window no longer than the renderer was busy is the pipeline waiting for the
+    /// display, while a longer one is main-thread extraction.
+    fn write_handoff(&self, row: &mut String) -> fmt::Result {
+        if self.frames == 0 {
+            row.push_str("Handoff: unavailable");
+            return Ok(());
+        }
+        let main = per_frame(self.samples[MAIN_FRAME].total, self.frames);
+        let age = per_frame(self.samples[INPUT_AGE].total, self.frames);
+        let render = per_frame(self.samples[RENDER_FRAME].total, self.frames);
+        let surface = per_frame(self.samples[SURFACE_PREPARATION].total, self.frames);
+        write!(row, "Handoff: {:.2} ms after Last", (age - main).max(0.0))?;
+        write!(row, " | render busy {:.2}", render + surface)
     }
 
     /// The helpers' per-frame cost, next to how long reclaiming the stream blocked the frame.

@@ -70,9 +70,9 @@ fn the_budget_ranks_cpu_stages_and_skips_gpu_passes() {
         ],
     ));
     let rows = rows(&budget);
-    // The header, three stages, the cycle and threads splits, the limiter, the hitches and
-    // the pacing policy.
-    assert_eq!(rows.len(), 9);
+    // The header, three stages, the cycle, handoff and threads splits, the limiter, the
+    // hitches and the pacing policy.
+    assert_eq!(rows.len(), 10);
     assert!(rows[1].starts_with(" main_frame"));
     assert!(rows[2].starts_with(" main_update"));
     assert!(rows[3].starts_with(" ui_preparation"));
@@ -91,9 +91,9 @@ fn the_ranking_keeps_only_the_slowest_rows() {
         .map(|(index, stage)| (stage, sample(10, index as f64 + 1.0)))
         .collect();
     budget.rank(&profile(Duration::from_secs(1), &stages));
-    // The header, one row per retained stage and the five summary rows.
+    // The header, one row per retained stage and the six summary rows.
     let rows = rows(&budget);
-    assert_eq!(rows.len(), MAX_ROWS + 6);
+    assert_eq!(rows.len(), MAX_ROWS + 7);
     let slowest = stages[stages.len() - 1].0.name();
     assert!(rows[1].starts_with(&format!(" {slowest}")));
     // Totals rise by one millisecond per stage, so the last kept row holds the fifth.
@@ -140,7 +140,7 @@ fn rows_report_the_ranking_and_the_limiter() {
         ],
     ));
     let rows = rows(&budget);
-    assert_eq!(rows.len(), 8);
+    assert_eq!(rows.len(), 9);
     assert!(rows[0].starts_with("Frame CPU: 1.00 s, 50 frames"));
     assert!(rows[1].starts_with(" main_frame"));
     assert!(rows[1].contains("8.00 ms/f"));
@@ -193,6 +193,26 @@ fn the_cycle_row_splits_the_average_frame() {
     assert!(cycle.contains("wait 30.00"), "{cycle}");
     assert!(cycle.contains("main 15.00"), "{cycle}");
     assert!(cycle.contains("other 5.00"), "{cycle}");
+}
+
+/// The handoff row splits the input's age into the frame itself and the window after `Last`.
+#[test]
+fn the_handoff_row_names_the_window_after_last() {
+    let mut budget = enabled_budget();
+    // 4 ms of frame and 13 ms of input age leave 9 ms between `Last` and the handoff.
+    budget.rank(&profile(
+        Duration::from_secs(1),
+        &[
+            (RuntimeStage::MainFrame, sample(50, 200.0)),
+            (RuntimeStage::InputAge, sample(50, 650.0)),
+            (RuntimeStage::RenderFrame, sample(50, 300.0)),
+            (RuntimeStage::SurfacePreparation, sample(50, 50.0)),
+        ],
+    ));
+    let rows = rows(&budget);
+    let handoff = row_with(&rows, "Handoff: ");
+    assert!(handoff.contains("9.00 ms after Last"), "{handoff}");
+    assert!(handoff.contains("render busy 7.00"), "{handoff}");
 }
 
 /// The threads row reports the helpers per frame and how long reclaim blocked the frame.
