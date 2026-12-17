@@ -14,17 +14,29 @@ pub(super) enum DebugChord {
     ReloadChunks,
     ClearChat,
     ChunkBorders,
+    FrameBudget,
+    FrameBudgetRows,
     Help,
 }
 
 /// Each chord's suffix key and help text, in help order; detection and help both read it.
-const CHORDS: [(DebugChord, KeyCode, &str); 4] = [
+const CHORDS: [(DebugChord, KeyCode, &str); 6] = [
     (DebugChord::ReloadChunks, KeyCode::KeyA, "Reload chunks"),
     (DebugChord::ClearChat, KeyCode::KeyD, "Clear chat"),
     (
         DebugChord::ChunkBorders,
         KeyCode::KeyG,
         "Show chunk borders",
+    ),
+    (
+        DebugChord::FrameBudget,
+        KeyCode::Digit1,
+        "Toggle the CPU frame budget",
+    ),
+    (
+        DebugChord::FrameBudgetRows,
+        KeyCode::Digit2,
+        "Cycle frame budget rows",
     ),
     (DebugChord::Help, KeyCode::KeyQ, "Show this help list"),
 ];

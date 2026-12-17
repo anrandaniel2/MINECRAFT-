@@ -201,6 +201,25 @@ fn disabled_profiler_records_nothing() {
     assert_eq!(profiler.take_snapshot_if_due(Duration::ZERO), None);
 }
 
+/// The debug overlay enables sampling later and leaves the reporting interval to itself.
+#[test]
+fn enabling_after_construction_samples_without_claiming_the_interval() {
+    let profiler = RuntimeStageProfiler::for_gameplay(false, None);
+    assert!(!profiler.enabled());
+    assert!(profiler.stage_samples().is_none());
+    drop(profiler.time(RuntimeStage::WorldStream));
+    assert!(!profiler.claims_report_interval());
+
+    profiler.set_enabled(true);
+    drop(profiler.time(RuntimeStage::WorldStream));
+    let samples = profiler.stage_samples().expect("enabled profiler samples");
+    assert_eq!(samples[RuntimeStage::WorldStream as usize].count, 1);
+
+    profiler.set_enabled(false);
+    assert!(!profiler.enabled());
+    assert!(profiler.stage_samples().is_none());
+}
+
 #[test]
 fn snapshot_drains_each_stage_interval() {
     let profiler = RuntimeStageProfiler::new(true);

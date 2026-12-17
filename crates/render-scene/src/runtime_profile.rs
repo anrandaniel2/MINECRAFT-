@@ -1,7 +1,7 @@
 use std::{
     sync::{
         Arc, Mutex, OnceLock,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -461,7 +461,10 @@ pub(super) fn initialized_mutex<T>(value: T) -> Mutex<T> {
 
 #[derive(Debug)]
 struct RuntimeStageProfileState {
-    enabled: bool,
+    /// Aggregate sampling; the debug overlay turns it on while it shows frame attribution.
+    enabled: AtomicBool,
+    /// Whether this profiler was built to own the one-second reporting interval.
+    claims_report_interval: bool,
     frame_id: AtomicU64,
     diagnostic_sink: OnceLock<DiagnosticSink>,
     thread_cpu: OnceLock<ThreadCpuProfiler>,
@@ -512,7 +515,8 @@ impl RuntimeStageProfiler {
         let started = Instant::now();
         Self {
             state: Arc::new(RuntimeStageProfileState {
-                enabled,
+                enabled: AtomicBool::new(enabled),
+                claims_report_interval: enabled,
                 frame_id: AtomicU64::new(0),
                 diagnostic_sink: OnceLock::new(),
                 thread_cpu: OnceLock::new(),
@@ -537,11 +541,9 @@ impl RuntimeStageProfiler {
         self
     }
 
-    /// Installs an edge-owned CPU clock for opt-in aggregate profiling only.
+    /// Installs an edge-owned CPU clock; sampled spans read it only while sampling runs.
     pub fn with_thread_cpu_clock(self, clock: fn() -> Option<Duration>) -> Self {
-        if self.state.enabled {
-            let _ = self.state.thread_cpu.set(ThreadCpuProfiler::new(clock));
-        }
+        let _ = self.state.thread_cpu.set(ThreadCpuProfiler::new(clock));
         self
     }
 
@@ -549,6 +551,7 @@ impl RuntimeStageProfiler {
     pub fn stage_samples(&self) -> Option<[RuntimeStageSample; RuntimeStage::ALL.len()]> {
         self.state
             .enabled
+            .load(Ordering::Relaxed)
             .then(|| std::array::from_fn(|index| self.state.stages[index].snapshot()))
     }
 
@@ -575,7 +578,26 @@ impl RuntimeStageProfiler {
 
     #[must_use]
     pub fn enabled(&self) -> bool {
-        self.state.enabled
+        self.state.enabled.load(Ordering::Relaxed)
+    }
+
+    /// Turns aggregate stage sampling on or off, so a player can attribute frame time without
+    /// relaunching with an environment variable.
+    ///
+    /// Sampling adds a clock read and one short lock per timed stage, so callers turn it off
+    /// again as soon as they no longer display the samples.
+    pub fn set_enabled(&self, enabled: bool) {
+        self.state.enabled.store(enabled, Ordering::Relaxed);
+    }
+
+    /// Whether this profiler was built to own the one-second reporting interval.
+    ///
+    /// A profiler that aggregate profiling was requested for at construction claims the
+    /// interval; one the debug overlay enables later leaves it to that reader, so logging and
+    /// the overlay never split one second between two consumers.
+    #[must_use]
+    pub fn claims_report_interval(&self) -> bool {
+        self.state.claims_report_interval
     }
 
     /// Times a stage without allocation, retaining its input identity until it closes.
@@ -586,10 +608,14 @@ impl RuntimeStageProfiler {
             frame_id: self.frame_id(),
             started: self.active().then(Instant::now),
             cpu_started: self
-                .state
-                .thread_cpu
-                .get()
-                .and_then(ThreadCpuProfiler::start),
+                .enabled()
+                .then(|| {
+                    self.state
+                        .thread_cpu
+                        .get()
+                        .and_then(ThreadCpuProfiler::start)
+                })
+                .flatten(),
             #[cfg(any(test, feature = "alloc-stats"))]
             allocations: self
                 .active()
@@ -659,7 +685,7 @@ impl RuntimeStageProfiler {
             trace.gpu_frame(frame);
         }
         for (stage, elapsed) in frame.iter() {
-            if self.state.enabled {
+            if self.state.enabled.load(Ordering::Relaxed) {
                 self.state.stages[stage as usize].record(elapsed, None);
             }
             if let Some(event) = self
@@ -708,7 +734,7 @@ impl RuntimeStageProfiler {
 
     /// Records accumulated worker time as a counter received on the calling thread.
     pub fn record_background_sample(&self, stage: RuntimeStage, elapsed: Duration) {
-        if self.state.enabled {
+        if self.state.enabled.load(Ordering::Relaxed) {
             self.state.stages[stage as usize].record(elapsed, None);
         }
         if let Some(slow) = &self.state.slow {
@@ -721,7 +747,7 @@ impl RuntimeStageProfiler {
 
     /// Whether either aggregate profiling or gameplay attribution needs stage spans.
     fn active(&self) -> bool {
-        self.state.enabled || self.state.slow.is_some()
+        self.state.enabled.load(Ordering::Relaxed) || self.state.slow.is_some()
     }
 
     /// Marks the main update boundary and its current window focus.
@@ -768,7 +794,7 @@ impl RuntimeStageProfiler {
         &self,
         minimum_interval: Duration,
     ) -> Option<RuntimeStageProfileSnapshot> {
-        if !self.state.enabled {
+        if !self.state.enabled.load(Ordering::Relaxed) {
             return None;
         }
         let now = duration_nanos(self.state.started.elapsed());
@@ -833,8 +859,11 @@ pub fn begin_stage_span<const S: usize>(
             Instant::now(),
             profiler.as_ref().map_or(0, |profiler| profiler.frame_id()),
         ));
+        // The clock is installed for the whole session so the debug overlay can start sampling
+        // later, but only a sampling profiler reads it.
         spans.cpu_open[S] = profiler
             .as_ref()
+            .filter(|profiler| profiler.enabled())
             .and_then(|profiler| profiler.state.thread_cpu.get())
             .and_then(ThreadCpuProfiler::start);
         #[cfg(any(test, feature = "alloc-stats"))]
@@ -965,7 +994,7 @@ fn record_elapsed(
     elapsed: Duration,
     thread_cpu: Option<Duration>,
 ) {
-    if state.enabled {
+    if state.enabled.load(Ordering::Relaxed) {
         state.stages[stage as usize].record(elapsed, thread_cpu);
     }
     if let Some(cpu) = thread_cpu

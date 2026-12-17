@@ -236,6 +236,19 @@ worker and main-thread stages as attribution rather than additive wall time, and
 run the final performance gate again without the variable because profiling
 changes the measured workload.
 
+The debug overlay's CPU frame budget reads those same aggregates without the
+variable, which is what a player needs to find a bottleneck on their own device.
+While its rows are on screen, the overlay turns aggregate sampling on for the
+session and claims the one-second interval itself, so no `CINNABAR_STAGE_PROFILE`
+record is written. Each row names a stage with its milliseconds per rendered frame
+and its share of the measured window, followed by a limiter row that names the
+display wait, the GPU frame or the dominant CPU stage, and the session's slow-frame
+counts. Overlapping spans are attribution, not additive time, and the window's own
+length is printed because a claimed interval can be longer than a second. The
+debug key plus `1` toggles the rows and plus `2` cycles how many stages they show;
+hiding the overlay restores the sampling state the session started with, because
+sampling adds a clock read and a short lock per timed stage.
+
 Normal play also emits `CINNABAR_SLOW_FRAME` without any environment setting,
 on the trigger in Frame budgets, at most once per second with the number of
 suppressed slow frames and the violated budgets. `main_ms` covers frame-start timing to

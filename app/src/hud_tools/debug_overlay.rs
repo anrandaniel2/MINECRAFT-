@@ -9,8 +9,12 @@ mod bindings;
 mod chord_border_tests;
 mod details;
 mod entities;
+mod frame_budget;
+#[cfg(test)]
+mod frame_budget_tests;
 mod lines;
 mod log_status;
+mod memory;
 mod spatial;
 #[cfg(test)]
 mod tests;
@@ -77,6 +81,8 @@ pub(super) struct DebugOverlayState {
     has_gpu: bool,
     block_states: spatial::BlockStates,
     log_status: log_status::LogStatus,
+    frame_budget: frame_budget::FrameBudget,
+    memory: memory::Resident,
     #[cfg(test)]
     gathers: usize,
 }
@@ -186,6 +192,18 @@ fn apply_debug_chords(
                 }
                 Arc::from("[Debug] Cleared chat")
             }
+            bindings::DebugChord::FrameBudget => {
+                let status = if state.frame_budget.toggle() {
+                    "shown"
+                } else {
+                    "hidden"
+                };
+                Arc::from(format!("[Debug] CPU frame budget: {status}"))
+            }
+            bindings::DebugChord::FrameBudgetRows => {
+                let rows = state.frame_budget.cycle_rows();
+                Arc::from(format!("[Debug] CPU frame budget rows: {rows}"))
+            }
             bindings::DebugChord::Help => {
                 if let Some(ui) = ui.as_deref_mut() {
                     for line in state.bindings.chord_help() {
@@ -265,6 +283,7 @@ struct DebugContext<'w, 's> {
     queue: Option<Res<'w, ChunkRenderQueue>>,
     ui_stats: Option<Res<'w, UiRenderStatsResource>>,
     camera_settings: Option<Res<'w, CameraSettingsAuthority>>,
+    display: Option<Res<'w, crate::present_mode::DisplayRefresh>>,
     profiler: Option<Res<'w, RuntimeStageProfiler>>,
     focus: Option<Res<'w, client_state::CursorFocus>>,
     driven: Option<Res<'w, client_state::DrivenInput>>,
@@ -312,6 +331,15 @@ fn publish_debug_overlay(
         }
     }
 
+    // Aggregate sampling costs a clock read and one short lock per stage, so it runs only
+    // while the CPU frame budget is on screen.
+    let wants_budget = state.visible && state.frame_budget.is_shown();
+    state.frame_budget.request_sampling(
+        context.profiler.as_deref(),
+        wants_budget,
+        time.elapsed(),
+    );
+
     update_debug_visuals(
         state.show_chunk_borders,
         &mut state.chunk_border_geometry,
@@ -345,13 +373,21 @@ fn publish_debug_overlay(
     }
     #[cfg(feature = "tracy")]
     let _zone = bevy::log::info_span!("ui.f3.gather").entered();
-    if toggled || state.timing_pending || !state.publication_present {
+    let refresh = toggled || state.timing_pending || !state.publication_present;
+    if refresh {
         state.has_gpu = context
             .profiler
             .as_deref()
             .and_then(RuntimeStageProfiler::latest_pass_frame)
             .is_some_and(|frame| gpu_line(&frame, &mut state.gpu));
         context.sample_ui_stats(&mut state.ui_line);
+        state.memory = memory::Resident::read();
+    }
+    if let Some(profiler) = context.profiler.as_deref()
+        && refresh
+        && wants_budget
+    {
+        state.frame_budget.claim(profiler, time.elapsed());
     }
     state.timing_pending = false;
     let state = &mut *state;
@@ -373,7 +409,8 @@ fn publish_debug_overlay(
     if state.has_gpu {
         lines.left.push(&state.gpu);
     }
-    context.append_client(&mut lines, &presentation, &state.ui_line);
+    state.frame_budget.append(&mut lines.right);
+    context.append_client(&mut lines, &presentation, &state.ui_line, &state.memory);
     context.append_world(&mut lines, time.elapsed_secs_f64(), &mut state.block_states);
     lines.left.push(state.log_status.refresh(record_session));
     lines.left.push("");

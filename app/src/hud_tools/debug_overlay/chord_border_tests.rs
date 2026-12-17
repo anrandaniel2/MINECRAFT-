@@ -60,6 +60,48 @@ fn clear_chat_chord_replaces_messages_with_a_single_confirmation() {
     assert_eq!(messages[1].message.as_ref(), "After");
 }
 
+/// The frame-budget chords change only local presentation and report the new state in chat.
+#[test]
+fn frame_budget_chords_toggle_the_rows_and_their_count() {
+    let mut app = overlay_app();
+    {
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.press(KeyCode::F3);
+        keys.press(KeyCode::Digit1);
+    }
+    app.update();
+    assert!(
+        !app.world()
+            .resource::<DebugOverlayState>()
+            .frame_budget
+            .is_shown()
+    );
+    {
+        let world = app.world();
+        let messages = world.resource::<UiRuntimeResource>().chat().messages();
+        assert_eq!(
+            messages[0].message.as_ref(),
+            "[Debug] CPU frame budget: hidden"
+        );
+    }
+
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .clear();
+    {
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.press(KeyCode::F3);
+        keys.press(KeyCode::Digit2);
+    }
+    app.update();
+    let world = app.world();
+    let messages = world.resource::<UiRuntimeResource>().chat().messages();
+    assert_eq!(
+        messages[1].message.as_ref(),
+        "[Debug] CPU frame budget rows: 10"
+    );
+}
+
 #[test]
 fn reload_chunks_reports_whether_a_world_is_loaded() {
     for world_loaded in [false, true] {

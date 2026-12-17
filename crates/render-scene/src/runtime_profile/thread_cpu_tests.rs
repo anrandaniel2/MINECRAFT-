@@ -26,6 +26,23 @@ fn cpu_sampling_is_opt_in() {
     assert_eq!(READS.with(Cell::get), 0);
 }
 
+/// A profiler the overlay enables later reads the clock it was built with.
+#[test]
+fn runtime_sampling_starts_reading_the_cpu_clock() {
+    READS.with(|reads| reads.set(0));
+    let profiler = RuntimeStageProfiler::for_gameplay(false, None).with_thread_cpu_clock(clock);
+    drop(profiler.time(RuntimeStage::WorldPoll));
+    assert_eq!(READS.with(Cell::get), 0);
+
+    cpu(4);
+    profiler.set_enabled(true);
+    drop(profiler.time(RuntimeStage::WorldPoll));
+    assert!(READS.with(Cell::get) >= 2);
+    let sample = profiler.stage_samples().unwrap()[RuntimeStage::WorldPoll as usize];
+    assert_eq!(sample.count, 1);
+    assert_eq!(sample.thread_cpu_count, 1);
+}
+
 /// Nested spans include their children and snapshots retain both clocks without draining.
 #[test]
 fn nested_timers_report_thread_cpu_and_wall_samples() {

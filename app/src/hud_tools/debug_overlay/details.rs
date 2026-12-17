@@ -200,6 +200,7 @@ impl DebugContext<'_, '_> {
         lines: &mut Lines<'_>,
         presentation: &UiPresentationRuntime,
         ui_line: &str,
+        memory: &super::memory::Resident,
     ) {
         let right = &mut lines.right;
         right.extend([
@@ -230,6 +231,16 @@ impl DebugContext<'_, '_> {
                     Ok(())
                 }
             });
+            if let Some(refresh) = self.display.as_deref().and_then(|display| display.0.refresh) {
+                let hertz = f64::from(refresh.millihertz()) / 1_000.0;
+                if hertz > 0.0 {
+                    // The display interval is the frame budget a vsynced client has to fit.
+                    right.push(format_args!(
+                        "Refresh: {hertz:.2} Hz | budget {:.2} ms",
+                        1_000.0 / hertz
+                    ));
+                }
+            }
             right.push(format_args!(
                 "Window: {} | mouse: {}",
                 if window.focused {
@@ -305,6 +316,9 @@ impl DebugContext<'_, '_> {
             "Missing block visuals: {}",
             self.client_world.missing_asset_count()
         ));
+        if memory.is_available() {
+            right.push_with(|line| memory.write_row(line));
+        }
     }
 }
 

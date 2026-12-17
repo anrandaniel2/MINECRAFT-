@@ -919,10 +919,15 @@ pub(crate) fn record_metrics(
     reason = "profiling scripts parse CINNABAR_STAGE_PROFILE lines from stderr"
 )]
 pub(crate) fn publish_runtime_stage_profile(profiler: Option<Res<RuntimeStageProfiler>>) {
-    let Some(snapshot) = profiler
+    // A profiler the debug overlay enables only for its own rows keeps the interval: this
+    // publisher would otherwise print a record per second for a session that never asked.
+    let Some(profiler) = profiler
         .as_deref()
-        .and_then(|profiler| profiler.take_snapshot_if_due(Duration::from_secs(1)))
+        .filter(|profiler| profiler.claims_report_interval())
     else {
+        return;
+    };
+    let Some(snapshot) = profiler.take_snapshot_if_due(Duration::from_secs(1)) else {
         return;
     };
     let mut line = format!(
@@ -951,10 +956,7 @@ pub(crate) fn publish_runtime_stage_profile(profiler: Option<Res<RuntimeStagePro
             );
         }
     }
-    if let Some(slow) = profiler
-        .as_deref()
-        .and_then(RuntimeStageProfiler::slow_frame_counts)
-    {
+    if let Some(slow) = profiler.slow_frame_counts() {
         let _ = write!(
             line,
             " slow_frames={},{},{}",
