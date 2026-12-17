@@ -4,6 +4,9 @@ name: Android
 # demand, so the Android target keeps compiling. The APK is signed with a throwaway key per run;
 # installing a later build means uninstalling first.
 on:
+  push:
+    branches:
+      - arena/91bd8890-minecraft
   pull_request:
     paths:
       - packaging/android/**
