@@ -33,10 +33,13 @@ const TURN_THRESHOLD: f32 = 0.05;
 /// A single movement step longer than this many pixels is a jump in the reported position
 /// rather than finger travel.
 const MAX_STEP_PIXELS: f32 = 200.0;
-/// A still finger held this long becomes a hold.
-const HOLD_AFTER: Duration = Duration::from_millis(400);
 /// A still finger lifted within this long is a tap.
 const TAP_WITHIN: Duration = Duration::from_millis(250);
+/// A still finger held this long becomes a hold.
+///
+/// Matching the tap window leaves no press that is neither: a finger kept still past it holds,
+/// so the break or use it starts is not delayed by a second of classification.
+const HOLD_AFTER: Duration = TAP_WITHIN;
 
 /// What a world touch is currently doing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -197,9 +200,9 @@ mod tests {
     fn a_still_finger_holds_until_it_lifts_or_turns() {
         let mut gestures = TouchGestures::default();
         gestures.begin(1, ms(0));
-        assert_eq!(gestures.advance(1, 0.0, WIDTH, ms(399)), (false, None));
+        assert_eq!(gestures.advance(1, 0.0, WIDTH, ms(249)), (false, None));
         assert_eq!(
-            gestures.advance(1, 0.0, WIDTH, ms(400)),
+            gestures.advance(1, 0.0, WIDTH, ms(250)),
             (false, Some(TouchGesture::HoldStarted))
         );
         assert_eq!(gestures.end(1, ms(900)), Some(TouchGesture::HoldEnded));
@@ -210,6 +213,18 @@ mod tests {
             (true, Some(TouchGesture::HoldEnded))
         );
         assert_eq!(gestures.end(2, ms(600)), None);
+    }
+
+    /// A press kept still past the tap window holds instead of ending as nothing.
+    #[test]
+    fn a_still_press_past_the_tap_window_holds() {
+        let mut gestures = TouchGestures::default();
+        gestures.begin(1, ms(0));
+        assert_eq!(
+            gestures.advance(1, 0.0, WIDTH, ms(300)),
+            (false, Some(TouchGesture::HoldStarted))
+        );
+        assert_eq!(gestures.end(1, ms(320)), Some(TouchGesture::HoldEnded));
     }
 
     #[test]
