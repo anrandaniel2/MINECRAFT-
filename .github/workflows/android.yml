@@ -12,6 +12,10 @@ on:
       - .github/workflows/package.yml
   schedule:
     - cron: "41 */6 * * *"
+  # Temporary: builds this branch's APK on push; removed once the artifact is collected.
+  push:
+    branches:
+      - "arena/91bd8890-minecraft"
   workflow_dispatch:
 
 concurrency:
