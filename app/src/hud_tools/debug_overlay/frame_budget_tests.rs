@@ -215,6 +215,34 @@ fn the_handoff_row_names_the_window_after_last() {
     assert!(handoff.contains("render busy 7.00"), "{handoff}");
 }
 
+/// The left column's summary row carries the split even when the ranked rows are absent.
+#[test]
+fn the_left_summary_reports_the_frame_and_the_window_after_last() {
+    let mut budget = enabled_budget();
+    let mut row = String::new();
+    assert!(
+        budget.summary(&mut row) && row.starts_with("CPU: sampling"),
+        "{row:?}"
+    );
+    budget.rank(&profile(
+        Duration::from_secs(1),
+        &[
+            (RuntimeStage::MainFrame, sample(50, 200.0)),
+            (RuntimeStage::InputAge, sample(50, 650.0)),
+            (RuntimeStage::RenderFrame, sample(50, 400.0)),
+        ],
+    ));
+    assert!(budget.summary(&mut row));
+    assert!(row.contains("frame 4.00"), "{row}");
+    assert!(row.contains("after Last 9.00"), "{row}");
+    assert!(row.contains("render 8.00"), "{row}");
+    let hidden = FrameBudget::default();
+    assert!(
+        !hidden.summary(&mut row),
+        "no profiler offered means no summary"
+    );
+}
+
 /// The threads row reports the helpers per frame and how long reclaim blocked the frame.
 #[test]
 fn the_threads_row_reports_the_worker_and_the_reclaim() {
@@ -282,10 +310,10 @@ fn sampling_follows_the_frame_budget_rows() {
     assert!(requested.enabled());
 }
 
-/// A hidden or profiler-less section draws nothing rather than a stale interval.
+/// A hidden section draws nothing; a profiler-less one names why it cannot draw.
 #[test]
 fn a_hidden_section_draws_no_rows() {
-    assert!(rows(&FrameBudget::default()).is_empty());
+    assert_eq!(rows(&FrameBudget::default()), ["Frame CPU: profiler unavailable"]);
     let mut budget = enabled_budget();
     budget.rank(&profile(
         Duration::from_secs(1),

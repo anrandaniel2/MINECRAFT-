@@ -77,6 +77,7 @@ pub(super) struct DebugOverlayState {
     spare_rows: [Vec<String>; 2],
     timing_pending: bool,
     gpu: String,
+    cpu_line: String,
     ui_line: String,
     has_gpu: bool,
     block_states: spatial::BlockStates,
@@ -410,6 +411,9 @@ fn publish_debug_overlay(
     }
     if state.has_gpu {
         lines.left.push(&state.gpu);
+    }
+    if state.frame_budget.summary(&mut state.cpu_line) {
+        lines.left.push(&state.cpu_line);
     }
     state.frame_budget.append(&mut lines.right);
     context.append_client(&mut lines, &presentation, &state.ui_line, &state.memory);

@@ -201,7 +201,11 @@ impl FrameBudget {
     /// Nothing is drawn while the rows are hidden or no profiler was offered, so a stale
     /// interval never outlives the sampling it came from.
     pub(super) fn append(&self, column: &mut Column<'_>) {
-        if !self.shown || !self.profiler {
+        if !self.shown {
+            return;
+        }
+        if !self.profiler {
+            column.push("Frame CPU: profiler unavailable");
             return;
         }
         if !self.claimed {
@@ -240,6 +244,32 @@ impl FrameBudget {
         column.push_with(|row| self.write_limiter(row));
         column.push_with(|row| self.write_hitches(row));
         column.push_with(|row| self.write_pacing(row));
+    }
+
+    /// Formats one compact row for the left column: the frame, the window after `Last` and the
+    /// render thread, which is the split that names a bottleneck.
+    ///
+    /// The ranked rows live in the right column, so a screen that clips that column would hide
+    /// the whole frame budget; this row stays where the frame rate is and cannot be lost that way.
+    pub(super) fn summary(&self, row: &mut String) -> bool {
+        if !self.profiler || !self.sampling {
+            return false;
+        }
+        row.clear();
+        if !self.claimed || self.frames == 0 {
+            row.push_str("CPU: sampling 1 s interval...");
+            return true;
+        }
+        let main = per_frame(self.samples[MAIN_FRAME].total, self.frames);
+        let age = per_frame(self.samples[INPUT_AGE].total, self.frames);
+        let render = per_frame(self.samples[RENDER_FRAME].total, self.frames);
+        write!(
+            row,
+            "CPU: frame {main:.2} | after Last {:.2} | render {render:.2} ms",
+            (age - main).max(0.0)
+        )
+        .expect("writing diagnostics to a String cannot fail");
+        true
     }
 
     /// Reports the newest GPU frame for tests that need a verdict without a renderer.
