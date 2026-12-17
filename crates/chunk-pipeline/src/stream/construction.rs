@@ -175,6 +175,8 @@ impl WorldStream {
             far_terrain: far_summaries::FarTerrainFeed::default(),
             full_detail: full_detail::FullDetail::default(),
             vertical_mesh_window: i32::MAX,
+            vertical_residency_cursor: None,
+            vertical_evicted: BTreeSet::new(),
             near_drawn: near_drawn::NearDrawn::default(),
             stats: WorldStreamStats::default(),
         }

@@ -72,6 +72,7 @@ mod dirty;
 mod entity_occlusion;
 mod far_summaries;
 mod full_detail;
+mod vertical_residency;
 #[cfg(feature = "publication-test-support")]
 pub use far_summaries::FarSummaryFixture;
 pub use far_summaries::{FarColumnSummary, FarSummaryInbox};
@@ -480,6 +481,10 @@ pub struct WorldStream {
     full_detail: full_detail::FullDetail,
     /// Sections above and below the camera that may be meshed; `i32::MAX` keeps the column.
     vertical_mesh_window: i32,
+    /// Cursor for the budgeted drop pass, so repeated calls visit every column.
+    vertical_residency_cursor: Option<ChunkKey>,
+    /// Sections whose data was dropped and is owed back when the camera returns.
+    vertical_evicted: BTreeSet<SubChunkKey>,
     near_drawn: near_drawn::NearDrawn,
     stats: WorldStreamStats,
 }

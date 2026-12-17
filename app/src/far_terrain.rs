@@ -498,8 +498,9 @@ pub(crate) fn feed_far_terrain(
     {
         stream.set_full_detail_radius(full_detail);
     }
-    // The vertical render distance bounds meshing to a window around the camera; resident
-    // block data stays so mining, collisions and lighting never depend on the window.
+    // The vertical render distance bounds meshing and residency to a window around the
+    // camera. Residency keeps a margin past it, so climbing or descending does not re-request
+    // the sections just behind.
     let vertical = i32::from(video.vertical_render_distance_sections);
     if world
         .stream
@@ -508,6 +509,12 @@ pub(crate) fn feed_far_terrain(
         && let Some(stream) = world.stream.as_mut()
     {
         stream.set_vertical_mesh_window(vertical);
+    }
+    // Dropping block data is budgeted per frame and walks columns with a cursor, so a large
+    // window change never stalls a frame. Sections owed back are requested as the camera
+    // returns; the margin keeps them resident just past the meshing window.
+    if let Some(stream) = world.stream.as_mut() {
+        let _ = stream.maintain_vertical_residency(64);
     }
     if far.source_revision
         != world
