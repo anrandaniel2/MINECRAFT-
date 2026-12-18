@@ -12,8 +12,8 @@ pub const COLUMN_SIDE: usize = 16;
 /// Cells in one column summary, indexed `z * 16 + x`.
 pub const COLUMN_CELLS: usize = COLUMN_SIDE * COLUMN_SIDE;
 
-const FORMAT_VERSION: u8 = 1;
-const PLANES: usize = 6;
+const FORMAT_VERSION: u8 = 2;
+const PLANES: usize = 8;
 const RAW_BYTES: usize = COLUMN_CELLS * PLANES;
 /// One format byte and one uncompressed DEFLATE block, including framing headroom.
 pub(crate) const MAX_ENCODED_BYTES: usize = 1 + RAW_BYTES + 32;
@@ -27,15 +27,23 @@ pub struct SurfaceCell {
     pub rgb: [u8; 3],
     /// Blocks of water above the floor; zero for dry land.
     pub water_depth: u8,
+    /// Runtime material id of the visible top block, or [`SurfaceCell::NO_MATERIAL`].
+    ///
+    /// This is what lets a level sample the block's own texture at its own mip level instead of
+    /// drawing a colour averaged when the summary was taken: the id survives the average, and the
+    /// averaged colour can always be recovered from a deeper mip.
+    pub material: u16,
 }
 
 impl SurfaceCell {
     /// Height of a column with no visible block.
     pub const EMPTY_HEIGHT: i16 = i16::MIN;
+    pub const NO_MATERIAL: u16 = 0;
     pub const EMPTY: Self = Self {
         height: Self::EMPTY_HEIGHT,
         rgb: [0; 3],
         water_depth: 0,
+        material: Self::NO_MATERIAL,
     };
 
     #[must_use]
@@ -159,6 +167,8 @@ impl ColumnSummary {
                 planes[(2 + channel) * COLUMN_CELLS + index] = cell.rgb[channel];
             }
             planes[5 * COLUMN_CELLS + index] = cell.water_depth;
+            planes[6 * COLUMN_CELLS + index] = cell.material as u8;
+            planes[7 * COLUMN_CELLS + index] = (cell.material >> 8) as u8;
         }
         planes
     }
@@ -174,6 +184,8 @@ impl ColumnSummary {
                 height: previous,
                 rgb: std::array::from_fn(|channel| planes[(2 + channel) * COLUMN_CELLS + index]),
                 water_depth: planes[5 * COLUMN_CELLS + index],
+                material: u16::from(planes[6 * COLUMN_CELLS + index])
+                    | (u16::from(planes[7 * COLUMN_CELLS + index]) << 8),
             };
         }
         summary

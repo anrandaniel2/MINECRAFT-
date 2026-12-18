@@ -11,6 +11,7 @@ pub(super) fn flat(height: i16) -> EncodedSummary {
     summary.cells_mut().fill(SurfaceCell {
         height,
         rgb: [90, 140, 60],
+        material: 0,
         water_depth: 0,
     });
     summary.encode()
@@ -431,6 +432,7 @@ fn disabling_mid_join_keeps_far_terrain_out_of_the_old_radius() {
             summary.cells_mut().fill(SurfaceCell {
                 height: 64,
                 rgb: [90, 140, 60],
+                material: 0,
                 water_depth: 0,
             });
             store.admit(ColumnPos::new(x, z), &summary);

@@ -45,6 +45,11 @@ impl TileGrid {
             depth: u32,
             /// Sum of water surface heights, so a mostly-water cell sits at sea level.
             water_height: i64,
+            /// Most common material id and how often it was seen: a 64-cell tile cell averages a
+            /// patch of blocks, and the id must survive that average so a level can sample the
+            /// block's own texture at its own mip instead of a colour frozen at summary time.
+            material: u16,
+            material_count: u32,
         }
         let shift = key.level;
         let [origin_x, origin_z] = key.origin();
@@ -75,6 +80,12 @@ impl TileGrid {
                 for channel in 0..3 {
                     sum.rgb[channel] += u32::from(cell.rgb[channel]);
                 }
+                if cell.material != SurfaceCell::NO_MATERIAL && cell.material == sum.material {
+                    sum.material_count += 1;
+                } else if sum.material_count == 0 {
+                    sum.material = cell.material;
+                    sum.material_count = 1;
+                }
                 if cell.water_depth > 0 {
                     sum.water += 1;
                     sum.depth += u32::from(cell.water_depth);
@@ -98,6 +109,11 @@ impl TileGrid {
                 };
                 SurfaceCell {
                     height,
+                    material: if sum.material_count * 2 > sum.count {
+                        sum.material
+                    } else {
+                        SurfaceCell::NO_MATERIAL
+                    },
                     rgb: sum.rgb.map(|channel| (channel / sum.count) as u8),
                     water_depth: if water {
                         (sum.depth / sum.water).max(1) as u8

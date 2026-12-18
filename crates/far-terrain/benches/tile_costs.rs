@@ -29,6 +29,7 @@ fn hills(pos: ColumnPos) -> ColumnSummary {
             height: if water { 60 } else { height as i16 },
             rgb: [(x as u32 % 255) as u8, 140, (z as u32 % 255) as u8],
             water_depth: if water { (60.0 - height) as u8 + 1 } else { 0 },
+            material: 0,
         };
     }
     summary

@@ -79,7 +79,13 @@ enum Class {
 #[derive(Clone, Copy)]
 enum Scan {
     Searching,
-    Water { top: i16, rgb: [f32; 3], depth: u8 },
+    Water {
+        top: i16,
+        rgb: [f32; 3],
+        depth: u8,
+        /// Material of the water block itself, kept for the surface cell's id.
+        material: u16,
+    },
     Done,
 }
 
@@ -244,28 +250,31 @@ impl SurfaceScan {
                         height: top,
                         rgb: to_srgb8(solid_rgb(context, material, tints())),
                         water_depth: 0,
+                        material: material_id(material),
                     }),
                     (Scan::Searching, Class::Water(material)) => {
                         *scan = Scan::Water {
                             top,
                             rgb: context.colours.tinted(material, tints()),
                             depth: 1,
+                            material: material_id(material),
                         };
                         None
                     }
-                    (Scan::Water { top, rgb, depth }, Class::Water(_)) => {
+                    (Scan::Water { top, rgb, depth, material }, Class::Water(_)) => {
                         if depth >= MAX_WATER_SCAN_DEPTH {
-                            Some(open_water(top, rgb, depth))
+                            Some(open_water(top, rgb, depth, material))
                         } else {
                             *scan = Scan::Water {
                                 top,
                                 rgb,
                                 depth: depth + 1,
+                                material,
                             };
                             None
                         }
                     }
-                    (Scan::Water { top, rgb, depth }, Class::Solid(material)) => {
+                    (Scan::Water { top, rgb, depth, .. }, Class::Solid(material)) => {
                         let floor = solid_rgb(context, material, tints());
                         let opacity = water_opacity(depth);
                         Some(SurfaceCell {
@@ -274,6 +283,9 @@ impl SurfaceScan {
                                 rgb[channel] * opacity + floor[channel] * (1.0 - opacity)
                             })),
                             water_depth: depth,
+                            // The floor's material is what shows through shallow water; the
+                            // water surface itself is the top block only when it is deep.
+                            material: material_id(material),
                         })
                     }
                 };
@@ -290,8 +302,14 @@ impl SurfaceScan {
     /// Finishes water with no visible floor after the source has been exhausted.
     pub fn finish(mut self) -> ColumnSummary {
         for (index, scan) in self.scans.into_iter().enumerate() {
-            if let Scan::Water { top, rgb, depth } = scan {
-                self.summary.cells_mut()[index] = open_water(top, rgb, depth);
+            if let Scan::Water {
+                top,
+                rgb,
+                depth,
+                material,
+            } = scan
+            {
+                self.summary.cells_mut()[index] = open_water(top, rgb, depth, material);
             }
         }
         self.summary
@@ -309,13 +327,22 @@ fn solid_rgb(
     }
 }
 
-fn open_water(top: i16, rgb: [f32; 3], depth: u8) -> SurfaceCell {
+fn open_water(top: i16, rgb: [f32; 3], depth: u8, material: u16) -> SurfaceCell {
     SurfaceCell {
         height: top,
         rgb: to_srgb8(rgb),
         water_depth: depth,
+        material,
     }
 }
+
+/// Narrows a runtime material id for the packed surface cell; ids above `u16` saturate to none.
+fn material_id(material: Option<u32>) -> u16 {
+    material
+        .and_then(|material| u16::try_from(material).ok())
+        .unwrap_or(SurfaceCell::NO_MATERIAL)
+}
+
 
 /// Share of the water colour over the floor after `depth` blocks.
 fn water_opacity(depth: u8) -> f32 {

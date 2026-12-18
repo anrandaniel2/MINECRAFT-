@@ -181,6 +181,7 @@ fn surface(app: &mut App, position: ColumnPos, height: i16, rgb: [u8; 3]) {
     summary.cells_mut().fill(far_terrain::SurfaceCell {
         height,
         rgb,
+        material: 0,
         water_depth: 0,
     });
     app.world_mut()

@@ -610,6 +610,7 @@ fn partial_summary_builds_never_prove_unknown_columns_or_replace_their_fallback(
     solid.cells_mut().fill(SurfaceCell {
         height: 64,
         rgb: [80; 3],
+        material: 0,
         water_depth: 0,
     });
     let partial = Arc::new(mesh_tile(&TileGrid::build(key, &[(known, solid.clone())])));

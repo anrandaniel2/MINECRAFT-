@@ -7,6 +7,7 @@ fn surface(height: i16) -> EncodedSummary {
         height,
         rgb: [90, 140, 60],
         water_depth: 0,
+        material: 0,
     });
     summary.encode()
 }
