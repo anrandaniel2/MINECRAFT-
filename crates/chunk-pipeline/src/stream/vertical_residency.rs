@@ -91,7 +91,7 @@ impl WorldStream {
         if !evicted.is_empty() {
             // Overlapping neighbourhoods make the union far smaller than the sum, which is the
             // same reason a column unload marks once instead of 27 times per section.
-            self.mark_changed_sources(&evicted, Instant::now());
+            self.mark_changed_sources(evicted, Instant::now());
         }
         (dropped, dropped < budget)
     }
