@@ -1,6 +1,9 @@
 # Far-terrain LODs: prior art and the plan
 
-Status: research complete, no code changed. Companion to `docs/optimization-plan.md`.
+Status: research complete, reference chosen by the author on 2026-12-16 - **follow the Rust
+Distant Horizons port** (`denizsahin7744/distant-horizons-for-horizon-client`) rather than the
+Java mod: ids in the render bits and textures from the atlas with mipmaps, not flat colour plus
+a noise shader. No code changed yet. Companion to `docs/optimization-plan.md`.
 
 ## 1. What this engine has today
 
