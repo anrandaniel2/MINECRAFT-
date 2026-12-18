@@ -50,6 +50,7 @@ public final class BootstrapActivity extends Activity {
                     android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
             getWindow().setAttributes(attributes);
         }
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         screen = new SetupScreen(this, this::finish);
         setContentView(screen);
         if (!StartupDiagnostics.showPreviousFailure(this, this::start)) start();

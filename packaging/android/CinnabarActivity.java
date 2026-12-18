@@ -47,6 +47,9 @@ public final class CinnabarActivity extends NativeActivity {
         addContentView(startup, new android.view.ViewGroup.LayoutParams(
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT));
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
+        // FLAG_KEEP_SCREEN_ON is the only thing that keeps the display awake; the manifest has
+        // no activity attribute for it (android:keepScreenOn belongs to views).
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         immersiveMode = new ImmersiveMode(getWindow());
         final View decor = getWindow().getDecorView();
         decor.setOnApplyWindowInsetsListener((view, insets) -> {
@@ -122,6 +125,8 @@ public final class CinnabarActivity extends NativeActivity {
         startupGeneration++;
         startupActive = true;
         super.onResume();
+        // Some ROMs clear window flags across a resume, so the display flag is re-applied here.
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         immersiveMode.restore();
         notifyDeviceStateChanged();
     }
