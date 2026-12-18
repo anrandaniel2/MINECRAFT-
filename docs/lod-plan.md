@@ -155,6 +155,37 @@ introduce neighbour dependencies.
 - **Mesh simplification (QEM/Fast-Quadric)**: our far geometry is 2.5 faces per cell; there is
   nothing to simplify.
 
+## 3a. How far terrain renders today (found while starting L1)
+
+Worth recording, because it makes the texture work smaller than L1 assumed:
+
+- `crates/render/src/far_terrain.wesl` is a bespoke pipeline (`far terrain pipeline`,
+  `far_vertex` / `far_fragment`), not the chunk material path. It draws packed quads from a storage
+  buffer, one instance per tile, six vertices per quad.
+- Colour comes from `colours: texture_2d_array<f32>` - **a per-tile colour texture, one texel per
+  tile cell**, read with `textureLoad(colours, cell, layer, 0)`. So every far fragment is already
+  a texture lookup, and the "texture" is a blurred average baked at summary time.
+- Lighting is `terrain_light_colour(vec2(0.0, 15.0))` - a constant full-sky sample, so far terrain
+  ignores the light the summary already carries.
+- Coarse tiles cut themselves out over near columns in the fragment stage (`near_column`), so
+  near/far overlap is already handled.
+- `tile.level` doubles cell size per level; the shader already has it as `cell_blocks`.
+
+That means L1/L2 do **not** need a new pipeline, a new vertex format or a new draw path. They need:
+
+1. `SurfaceCell` (and the tile cell texture) to carry a **block id** instead of/in addition to rgb,
+   with `FORMAT_VERSION` bumped in `summary.rs`.
+2. The colour texture to become an **id texture** (one `u32` texel per cell), or a second texture
+   beside it, so the average stays available as a fallback for blocks with no atlas entry.
+3. A small uniform palette: block id -> atlas layer + tint, uploaded once per session.
+4. `far_fragment` to read the id, `textureSampleLevel(atlas, sampler, uv, f32(level) + BASE_MIP)`
+   and multiply by shade and the summary's light instead of the constant `vec2(0.0, 15.0)`.
+
+`textureSampleLevel` with an explicit level is what makes the change **visible**: level 0 samples
+the crisp atlas, level 4 samples the averaged mip, and the transition between them is the whole
+feature. Sampling with implicit derivatives instead would make the mip depend on screen coverage
+rather than on LOD, which is not the point.
+
 ## 4. Videos
 
 I cannot watch video, so these are cited from their descriptions and accompanying write-ups,

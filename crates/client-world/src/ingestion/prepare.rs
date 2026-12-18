@@ -25,6 +25,18 @@ use super::{
 #[cfg(not(target_arch = "wasm32"))]
 const PARALLEL_DECODE_MIN_ENTRIES: usize = 4;
 
+/// Most entries of one batch decoded at once.
+///
+/// Fan-out is a credit, not a free-for-all: the world pool is shared with the light and mesh
+/// lanes, and a batch that took every worker would delay the light a remesh is waiting on. One
+/// worker is always left out of it for that reason.
+#[cfg(not(target_arch = "wasm32"))]
+fn decode_fan_out(entries: usize) -> usize {
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let credit = cores.saturating_sub(3).max(1);
+    entries.min(credit)
+}
+
 /// Prepares packed mutations and the same light comparison used by direct predictions.
 pub fn prepare_block_mutations(
     mut batches: Vec<BlockMutationBatch>,
@@ -92,8 +104,11 @@ fn prepare_entries(
             .map(|entry| prepare_sub_chunk(dimension, entry, ids))
             .collect();
     }
+    // Chunked so the fan-out is bounded by the credit rather than by the pool's size.
+    let chunk = entries.len().div_ceil(decode_fan_out(entries.len()));
     entries
         .into_par_iter()
+        .with_max_len(chunk)
         .map(|entry| prepare_sub_chunk(dimension, entry, ids))
         .collect()
 }
