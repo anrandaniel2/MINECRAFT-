@@ -17,8 +17,12 @@ impl WorldStream {
     /// Drops block data below or above the vertical window and asks again for sections that
     /// came back inside it. Returns the number of sections this call dropped.
     pub fn maintain_vertical_residency(&mut self, budget: usize) -> usize {
-        // Far-terrain summaries are built from whole columns, so data is kept while they run.
-        if self.far_terrain_enabled() || budget == 0 {
+        // Far-terrain summaries are built from whole columns, so data is kept while any summary
+        // is still in flight. Between sweeps the window applies exactly as it does without far
+        // terrain: previously this returned unconditionally whenever far terrain was enabled,
+        // which is the default on a phone, so the vertical render distance never bounded memory
+        // at all.
+        if budget == 0 || (self.far_terrain_enabled() && !self.far_summaries_idle()) {
             return 0;
         }
         let window = self.vertical_mesh_window;
