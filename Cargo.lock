@@ -2825,6 +2825,7 @@ dependencies = [
  "inventory 0.3.5",
  "protocol",
  "protocol-ids",
+ "rayon",
  "render-api",
  "render-model",
  "sha2",
