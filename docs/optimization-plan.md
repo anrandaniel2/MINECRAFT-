@@ -352,6 +352,28 @@ If a GPU experiment is wanted later, the honest first candidate is **GPU greedy 
 far-terrain tiles only** — self-contained, no lighting, no liquid, no collision consumers —
 used as a measurement of whether the approach can pay off at all before touching near meshing.
 
+## 7. Techniques from the voxel-engine talk, triaged
+
+Source: a VoxelEngine-style devlog (transcript supplied by the author), covering single-triangle
+quads, binary greedy meshing, structure pre-passes, `fill`/`copy` block placement, binary masks,
+binary cellular automata caves, and GPU frustum + Hi-Z culling. Its engine generates the whole
+world at once and is generation-bound; this client receives terrain from a server, so its largest
+wins (structure placement, cave noise, terrain fill) have no code here to apply to. The rest:
+
+| Technique | Verdict |
+|---|---|
+| Binary greedy meshing (credits Tantan's video) | **Already adopted** - P2's port. The talk's 25-35 % render win is for *rendering* merged quads, on top of the meshing-time win we are chasing. |
+| **One triangle per quad** instead of two | **Do not adopt now.** It is a render-side win of 3-10 % on desktop by their measurement, and it needs a fragment-side cut of the triangle's overhang, which is a `discard` or a scissor test. This is a tiled mobile GPU at 2304x1440 where the cost is fill rate, not index throughput: our index buffer is a shared constant (`STATIC_QUAD_INDICES = [0, 1, 2, 0, 2, 3]`, one instance per quad, `constants.rs:23`), so the saved indices are nearly free to begin with, while a `discard` on every terrain fragment disables the early-Z behaviour our Hi-Z culling depends on. Revisit only if profiling shows geometry-stage cost dominating. |
+| GPU frustum culling + Hi-Z | **Already have it** (`chunk/gpu_cull/{cull,hiz,raster}.wgsl`), which validates F9. Their 2x figure is from adding it to an engine that lacked it. |
+| **Binary masks for collision, underwater state and raycasts** | **Adopt, and it converges with P2.** Their masks are the same occupancy data the mesher uses. Maintained per-section solid/opaque masks would serve collision, raycast, underwater checks and BGM's `fast_mesh` from one structure - BGM's 4x `fast_mesh` advantage exists precisely because the caller keeps those masks up to date. |
+| **Dependency pre-pass so parallel workers never stall** | **Partially have it; the lesson applies.** They compute cross-chunk structure pieces before the parallel phase and hand them over through a thread-safe map. Our analogue is the light halo: `requeue_current_mesh_completion` exists because a mesh job can arrive before its neighbours' borders are published. The transferable improvement is ordering, not locking: publish the 27-neighbour border identity before dispatching the job, so the requeue path becomes the exception rather than a routine cost. |
+| `fill`/`copy` on flat arrays for block placement | **Not applicable** - no worldgen here. The analogous micro-win is clearing light words and plane arrays with `fill` in P2's per-section scratch, which is already how the planes are reset. |
+| Binary cellular-automata caves | **Not applicable** - server-side generation. |
+| Whole-world LOD with each level twice as wide | **Already the design** (`docs/lod-plan.md`: five levels, 64 cells per tile at every level). |
+
+Net: one new action (maintained occupancy masks shared by meshing, collision and raycasts) and
+one ordering refinement (publish neighbour borders before dispatch, not on requeue).
+
 ## 6. Metrics
 
 Every phase above is judged by rows that already exist or are added in P0:
