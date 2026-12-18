@@ -45,9 +45,11 @@ use assets::{RuntimeAssets, RuntimeEntityAssets};
 use bevy::{
     ecs::system::SystemParam,
     log::info,
-    prelude::{Local, MessageWriter, Res, ResMut, Resource, Time, Vec3},
+    prelude::{Local, MessageWriter, Res, ResMut, Resource, Time},
     time::Real,
 };
+#[cfg(feature = "acceptance")]
+use bevy::prelude::Vec3;
 use chunk_pipeline::{CohortProgress, ViewCohortStatus, WorldStream, WorldStreamPoll};
 use client_world::CommittedControlEvent;
 

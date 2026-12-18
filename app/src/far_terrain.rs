@@ -23,8 +23,15 @@ use crate::{runtime::world::ClientWorld, session::SessionController};
 #[path = "far_terrain/publication_tests.rs"]
 mod publication_tests;
 
-/// Revisions and view inputs that determine one shared terrain publication target.
-type PublicationKey = ((u64, u64, u64, u64, usize, Option<i32>), u64, [i32; 2], i32);
+/// Revisions and view inputs that determine one shared terrain publication target: the stream
+/// revisions, the tile revisions, the far-terrain centre, the horizon, and the vertical window
+/// with the section the camera is in.
+type PublicationKey = (
+    (u64, u64, u64, u64, usize, Option<i32>, (Option<i32>, i32)),
+    u64,
+    [i32; 2],
+    i32,
+);
 
 /// The far-terrain cache, the selected tiles and the view they were chosen for.
 #[derive(Resource)]
