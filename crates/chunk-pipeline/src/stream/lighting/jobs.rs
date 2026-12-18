@@ -552,6 +552,11 @@ impl WorldStream {
                 .revisions
                 .clear_if_current(completion.key, completion.identity.revision);
             self.stats.max_light_duration = self.stats.max_light_duration.max(completion.duration);
+        self.stats.completed_light_jobs = self.stats.completed_light_jobs.saturating_add(1);
+        self.stats.total_light_duration = self
+            .stats
+            .total_light_duration
+            .saturating_add(completion.duration);
             self.stats.accepted_light_jobs = self.stats.accepted_light_jobs.saturating_add(1);
             self.stats.noop_light_jobs = self.stats.noop_light_jobs.saturating_add(1);
             self.finish_accepted_light_completion_with_dominance(
@@ -591,6 +596,11 @@ impl WorldStream {
                 .revisions
                 .clear_if_current(completion.key, completion.identity.revision);
             self.stats.max_light_duration = self.stats.max_light_duration.max(completion.duration);
+        self.stats.completed_light_jobs = self.stats.completed_light_jobs.saturating_add(1);
+        self.stats.total_light_duration = self
+            .stats
+            .total_light_duration
+            .saturating_add(completion.duration);
             self.stats.accepted_light_jobs = self.stats.accepted_light_jobs.saturating_add(1);
             self.stats.provenance_only_light_jobs =
                 self.stats.provenance_only_light_jobs.saturating_add(1);
@@ -634,6 +644,11 @@ impl WorldStream {
             .revisions
             .clear_if_current(completion.key, completion.identity.revision);
         self.stats.max_light_duration = self.stats.max_light_duration.max(completion.duration);
+        self.stats.completed_light_jobs = self.stats.completed_light_jobs.saturating_add(1);
+        self.stats.total_light_duration = self
+            .stats
+            .total_light_duration
+            .saturating_add(completion.duration);
         self.stats.accepted_light_jobs = self.stats.accepted_light_jobs.saturating_add(1);
         self.stats.value_changed_light_jobs = self.stats.value_changed_light_jobs.saturating_add(1);
         self.stats.light_mesh_invalidations = self.stats.light_mesh_invalidations.saturating_add(1);

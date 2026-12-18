@@ -419,6 +419,7 @@ impl WorldStream {
                 && self.authority.terrain().sub_chunk(dependent).is_some()
                 && !self.has_settled_air_publication(dependent)
             {
+                self.stats.mesh_invalidations = self.stats.mesh_invalidations.saturating_add(1);
                 self.invalidate_mesh_with_priority(dependent, now, urgent);
             }
         }
@@ -442,10 +443,25 @@ impl WorldStream {
         }
         self.mark_dirty_exact_with_priority(key, now, urgent);
     }
-    pub(super) fn mark_mesh_neighbourhood_dirty(&mut self, source: SubChunkKey, now: Instant) {
+    /// Marks every mesh that samples this section, returning how many were marked.
+    ///
+    /// This is the removal side of the halo: a section leaving the light set can be sampled by any
+    /// of its 27 neighbours, so the fan-out is real here rather than assumed.
+    pub(super) fn mark_mesh_neighbourhood_dirty(
+        &mut self,
+        source: SubChunkKey,
+        now: Instant,
+    ) -> usize {
+        let mut marked = 0_usize;
         for dependent in source.mesh_neighbourhood_dependents() {
             self.mark_dirty_exact(dependent, now);
+            marked += 1;
         }
+        self.stats.mesh_invalidations = self
+            .stats
+            .mesh_invalidations
+            .saturating_add(marked as u64);
+        marked
     }
     pub(super) fn mark_forced_dirty_exact(&mut self, key: SubChunkKey, now: Instant) -> u64 {
         let urgent = self

@@ -91,15 +91,24 @@ every one of them is a bounds-checked, branch-heavy call. That is why a single j
 
 **Target:** typical section 1-2 ms, worst 6 ms.
 
-### F2 — One block edit invalidates up to 27 sections (**code**)
+### F2 — Remesh fan-out comes from removals, not edits (**code**, corrected)
 
-`SubChunkKey::mesh_neighbourhood_dependents()` (`crates/world/src/chunk.rs:96`) is the full
-3x3x3 neighbourhood. `mark_mesh_neighbourhood_dirty` (`stream/dirty.rs:441`) marks all of them
-with no geometric gate, while the light path next to it *does* gate by `changed_faces`
-(`mark_changed_light_mesh_dependents`). Breaking a block in the middle of a section cannot
-change any neighbour's geometry, yet all 26 are remeshed. With F1's cost that is a
-**3 second** worker storm for one block break, which is exactly the "lag spike from remeshing"
-the player reports.
+**Correction.** An earlier revision of this document claimed a block edit marks the full 3x3x3 of
+27 sections with no geometric gate. That is wrong, and the code says so: `commit_block_mutations`
+builds a `NeighbourReach` and a changed-cell list per mutation, and `mark_block_mutation_changed`
+filters every dependent through `reach.mesh_reaches(..)` plus the per-section
+`MeshDependencyMask` (`diagonal_ao`, `liquid`, `seasonal_foliage`). A one-block edit in the middle
+of a section therefore marks one section, not 27.
+
+The ungated 27-way fan-out is on the **removal** side. `remove_light_key` calls
+`mark_mesh_neighbourhood_dirty`, which marks every one of the 27 neighbours unconditionally,
+because a section leaving the light set can legitimately be sampled by any of them. Every eviction
+therefore costs 27 remesh marks, and the eviction source is F4's vertical residency churn and F3's
+LOD boundary crossings - which is why the storms arrive when you descend or when the LOD ring
+moves, not when you break a block.
+
+Two counters now separate the two (`mesh_invalidations`, `mesh_invalidations_from_removal`), shown
+in the overlay as `Remesh marks: N (M from removals)`.
 
 ### F3 — Crossing the LOD radius remeshes whole columns (**code**)
 
@@ -261,22 +270,25 @@ Ordered by (impact on the reported symptoms) / (risk). Each phase is independent
 
 Exit criterion: we can point at the phase that owns the 125 ms and the 150 ms.
 
-### P1 — Kill the remesh fan-out (biggest single win for the reported spikes)
+### P1 — Cut the removal fan-out (F2 corrected, F3, F4)
 
-1. **Geometric invalidation.** Replace the unconditional 27-section mark with an
-   affected-face computation: an edit invalidates its own section, plus a neighbour only when
-   the edited block lies on the face shared with that neighbour (a corner block touches three).
-   Interior edits mark one section. Light-dependent invalidation keeps its existing
-   `changed_faces` gate.
-2. **Budget the burst.** Give edit-driven remesh dispatch a time credit per frame
-   (e.g. 1.5 ms of estimated worker time, in addition to the existing urgent lane's
-   `URGENT_DISPATCH_BUDGET = 4`), and keep the previous mesh on screen until the replacement
-   publishes rather than withdrawing it (the staged-publication path already supports this).
-3. **Bound the LOD boundary burst** the same way: column demotion marks dirty but dispatch is
-   charged against the same credit, so a boundary crossing spreads over a few frames instead of
-   one.
+The target is no longer the block-edit path, which is already scoped. It is the 27 marks per
+evicted section:
 
-Expected: a block break goes from ~27 jobs to 1-4; the spike disappears rather than shrinking.
+1. **Only mark neighbours that can see the removal.** A neighbour whose mesh dependency mask shows
+   no diagonal AO, no liquid and no light sampling toward the removed section cannot have used it.
+   Filter the 27 by the same masks the block-edit path already consults.
+2. **Coalesce a batch of removals into one fan-out.** Descending evicts a column's sections in
+   bursts; the union of their neighbourhoods is far smaller than 27 per section. Mark once per
+   frame from the union, then dispatch.
+3. **Reduce evictions themselves** (F4): raise vertical hysteresis so a section just outside the
+   radius is kept until the camera has moved a section's worth further.
+4. **Dispatch credit:** bound how many remesh jobs one frame's invalidation may dispatch, so a
+   burst spreads over frames instead of one long stall.
+
+Measure with the two new counters before and after: the ratio
+`mesh_invalidations_from_removal / evictions` should fall from 27 toward the number of neighbours
+that actually sample light.
 
 ### P2 — Replace the mesher's inner loops with the binary technique (F1, section 3a)
 

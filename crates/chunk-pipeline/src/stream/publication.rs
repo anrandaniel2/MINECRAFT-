@@ -405,6 +405,10 @@ impl WorldStream {
         self.stats.max_mesh_duration = Duration::ZERO;
         self.stats.completed_mesh_jobs = 0;
         self.stats.total_mesh_duration = Duration::ZERO;
+        self.stats.completed_light_jobs = 0;
+        self.stats.total_light_duration = Duration::ZERO;
+        self.stats.mesh_invalidations = 0;
+        self.stats.mesh_invalidations_from_removal = 0;
         self.stats.max_light_duration = Duration::ZERO;
         self.stats.max_remesh_latency = Duration::ZERO;
         self.stats.last_chunk_commit_at = None;

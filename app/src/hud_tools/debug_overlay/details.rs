@@ -148,8 +148,18 @@ impl DebugContext<'_, '_> {
         ));
         lines.right.push(format_args!(
             "Mesh mean {:.2} ms over {} jobs",
-            mean_mesh_ms(stats.total_mesh_duration, stats.completed_mesh_jobs),
+            mean_job_ms(stats.total_mesh_duration, stats.completed_mesh_jobs),
             stats.completed_mesh_jobs
+        ));
+        lines.right.push(format_args!(
+            "Light mean {:.2} ms over {} jobs",
+            mean_job_ms(stats.total_light_duration, stats.completed_light_jobs),
+            stats.completed_light_jobs
+        ));
+        lines.right.push(format_args!(
+            "Remesh marks: {} ({} from removals)",
+            stats.mesh_invalidations,
+            stats.mesh_invalidations_from_removal
         ));
         lines.right.push(format_args!(
             "Peak light {:.2} ms / remesh {:.2} ms",
@@ -375,7 +385,7 @@ fn optional_radius(value: Option<i32>) -> impl Display {
 struct Radius(Option<i32>);
 
 /// Mean worker time of one mesh job since the counters began; zero before the first job.
-fn mean_mesh_ms(total: std::time::Duration, jobs: u64) -> f64 {
+fn mean_job_ms(total: std::time::Duration, jobs: u64) -> f64 {
     if jobs == 0 {
         return 0.0;
     }

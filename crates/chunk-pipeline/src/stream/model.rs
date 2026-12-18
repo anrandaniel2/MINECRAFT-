@@ -587,6 +587,15 @@ pub struct WorldStreamStats {
     /// job beside the peak: a peak is a wall-clock maximum and a preempted worker inflates it.
     pub completed_mesh_jobs: u64,
     pub total_mesh_duration: Duration,
+    /// Light jobs completed and their summed worker time, for the same mean-vs-peak reason.
+    pub completed_light_jobs: u64,
+    pub total_light_duration: Duration,
+    /// Sections invalidated for a remesh since the counters began, and how many of those came
+    /// from a section leaving the light halo. A block edit is already scoped by `NeighbourReach`
+    /// and the mesh dependency masks; removals are the fan-out that is not, and this is the pair
+    /// that says which one drives the remesh storms.
+    pub mesh_invalidations: u64,
+    pub mesh_invalidations_from_removal: u64,
     pub max_light_duration: Duration,
     pub max_remesh_latency: Duration,
     pub last_chunk_commit_at: Option<Instant>,

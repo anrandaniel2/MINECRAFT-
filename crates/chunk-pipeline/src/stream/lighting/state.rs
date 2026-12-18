@@ -293,7 +293,11 @@ impl WorldStream {
             || self.lighting.ownership.contains_key(&key)
             || self.lighting.direct_sky.contains_key(&key);
         if invalidates_mesh_halo {
-            self.mark_mesh_neighbourhood_dirty(key, Instant::now());
+            let marked = self.mark_mesh_neighbourhood_dirty(key, Instant::now());
+            self.stats.mesh_invalidations_from_removal = self
+                .stats
+                .mesh_invalidations_from_removal
+                .saturating_add(marked as u64);
         }
         self.lighting.remove_key(key);
     }
