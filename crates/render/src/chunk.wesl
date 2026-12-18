@@ -299,8 +299,13 @@ fn vertex(
     return cube_vertex(offsets.x, offsets.y + instance_index);
 }
 
-// Expand cube edges within their face to cover T-junction gaps from subpixel snapping.
-const CUBE_SEAM_SEAL_PIXELS: f32 = 1.0 / 64.0;
+// Expand cube edges within their face to cover T-junction gaps.
+//
+// A merged quad's edge meets the middle of the smaller quads beside it, so the shared edge is
+// sampled at different positions along its two sides and leaves a hairline. This is the same
+// remedy binary greedy meshing ships: grow every quad by about a pixel so the gap is covered.
+// At 1/64 of a pixel the growth only cancelled snapping error and the hairlines survived.
+const CUBE_SEAM_SEAL_PIXELS: f32 = 1.0;
 // Dampen nearly parallel projected edges so a thin face grows by at most a quarter pixel.
 const CUBE_SEAM_MIN_EDGE_SINE: f32 = 1.0 / 16.0;
 // Largest in-plane step per unit of clip w, reached only when an edge points
