@@ -16,6 +16,15 @@ use super::{
     BlockMutationBatch, DecodeIds, PreparedBlockMutations, PreparedSubChunk, PreparedSubChunkResult,
 };
 
+/// Sections in one batch above which the entries are decoded across worker threads.
+///
+/// A batch is one packet's sub-chunk entries, and it was decoded on a single worker: a packet
+/// carrying a column's worth of sections is one job, so one core did all of it while the others
+/// idled. Below this count the fan-out costs more than the decode. The order is preserved, since
+/// `Vec`'s parallel iterator is indexed, so the completed batch is identical either way.
+#[cfg(not(target_arch = "wasm32"))]
+const PARALLEL_DECODE_MIN_ENTRIES: usize = 4;
+
 /// Prepares packed mutations and the same light comparison used by direct predictions.
 pub fn prepare_block_mutations(
     mut batches: Vec<BlockMutationBatch>,
@@ -66,32 +75,67 @@ pub(super) fn prepare_resolved_block_mutations(
 
 /// Decodes a subchunk batch against the session's immutable registry snapshot.
 pub fn prepare_sub_chunks(batch: SubChunkBatchEvent, ids: &DecodeIds) -> Vec<PreparedSubChunk> {
-    let dimension = batch.dimension;
-    batch
-        .entries
-        .into_iter()
-        .map(|entry| {
-            let key = SubChunkKey::new(
-                dimension,
-                entry.position[0],
-                entry.position[1],
-                entry.position[2],
-            );
-            PreparedSubChunk {
-                position: entry.position,
-                diagnostics: entry.diagnostics,
-                result: match entry.result {
-                    SubChunkResult::Success { payload } => {
-                        PreparedSubChunkResult::Decoded(DecodedSubChunk::decode(key, &payload, ids))
-                    }
-                    SubChunkResult::AllAir => PreparedSubChunkResult::AllAir,
-                    SubChunkResult::Unavailable(unavailable) => {
-                        PreparedSubChunkResult::Unavailable(unavailable)
-                    }
-                },
-            }
-        })
+    prepare_entries(batch.dimension, batch.entries, ids)
+}
+
+/// Decodes a batch's entries, spread across the pool when there is enough of them.
+#[cfg(not(target_arch = "wasm32"))]
+fn prepare_entries(
+    dimension: i32,
+    entries: Vec<protocol::SubChunkEntryEvent>,
+    ids: &DecodeIds,
+) -> Vec<PreparedSubChunk> {
+    use rayon::prelude::*;
+    if entries.len() < PARALLEL_DECODE_MIN_ENTRIES {
+        return entries
+            .into_iter()
+            .map(|entry| prepare_sub_chunk(dimension, entry, ids))
+            .collect();
+    }
+    entries
+        .into_par_iter()
+        .map(|entry| prepare_sub_chunk(dimension, entry, ids))
         .collect()
+}
+
+/// Decodes a batch's entries on this thread; the web build has no pool to spread them over.
+#[cfg(target_arch = "wasm32")]
+fn prepare_entries(
+    dimension: i32,
+    entries: Vec<protocol::SubChunkEntryEvent>,
+    ids: &DecodeIds,
+) -> Vec<PreparedSubChunk> {
+    entries
+        .into_iter()
+        .map(|entry| prepare_sub_chunk(dimension, entry, ids))
+        .collect()
+}
+
+/// Decodes one batch entry; the unit of the batch's parallel fan-out.
+fn prepare_sub_chunk(
+    dimension: i32,
+    entry: protocol::SubChunkEntryEvent,
+    ids: &DecodeIds,
+) -> PreparedSubChunk {
+    let key = SubChunkKey::new(
+        dimension,
+        entry.position[0],
+        entry.position[1],
+        entry.position[2],
+    );
+    PreparedSubChunk {
+        position: entry.position,
+        diagnostics: entry.diagnostics,
+        result: match entry.result {
+            SubChunkResult::Success { payload } => {
+                PreparedSubChunkResult::Decoded(DecodedSubChunk::decode(key, &payload, ids))
+            }
+            SubChunkResult::AllAir => PreparedSubChunkResult::AllAir,
+            SubChunkResult::Unavailable(unavailable) => {
+                PreparedSubChunkResult::Unavailable(unavailable)
+            }
+        },
+    }
 }
 
 /// Sections of a resent column whose blocks differ from `previous` while every cell keeps its
