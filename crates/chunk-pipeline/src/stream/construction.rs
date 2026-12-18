@@ -176,6 +176,7 @@ impl WorldStream {
             full_detail: full_detail::FullDetail::default(),
             vertical_mesh_window: i32::MAX,
             vertical_residency_cursor: None,
+            vertical_residency_section_y: i32::MAX,
             vertical_evicted: BTreeSet::new(),
             near_drawn: near_drawn::NearDrawn::default(),
             stats: WorldStreamStats::default(),

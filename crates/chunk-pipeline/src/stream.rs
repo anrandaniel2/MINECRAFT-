@@ -483,6 +483,8 @@ pub struct WorldStream {
     vertical_mesh_window: i32,
     /// Cursor for the budgeted drop pass, so repeated calls visit every column.
     vertical_residency_cursor: Option<ChunkKey>,
+    /// The camera section the last residency sweep ran for, so frames inside one skip it.
+    vertical_residency_section_y: i32,
     /// Sections whose data was dropped and is owed back when the camera returns.
     vertical_evicted: BTreeSet<SubChunkKey>,
     near_drawn: near_drawn::NearDrawn,

@@ -27,15 +27,35 @@ impl WorldStream {
         }
         let anchor = self.authority.resolved_server_position().position;
         let camera_section_y = floor_to_i32(anchor[1]).div_euclid(16);
-        let limit = window.saturating_add(RESIDENCY_MARGIN_SECTIONS);
-        let dropped = self.drop_sections_outside(camera_section_y, limit, budget);
+        // Sections only fall outside the window when the camera crosses a section boundary,
+        // so a sweep is skipped on every frame spent inside one. That keeps walking free of
+        // the whole-column scan, which allocated per column and ran every frame.
+        let dropped = if camera_section_y == self.vertical_residency_section_y {
+            0
+        } else {
+            let limit = window.saturating_add(RESIDENCY_MARGIN_SECTIONS);
+            let (dropped, finished) = self.drop_sections_outside(camera_section_y, limit, budget);
+            if finished {
+                // An unfinished sweep keeps its section and cursor, so the next frame resumes
+                // it rather than restarting a large drop from the first column.
+                self.vertical_residency_section_y = camera_section_y;
+                self.vertical_residency_cursor = None;
+            }
+            dropped
+        };
         self.request_evicted_sections(camera_section_y, window, budget);
         dropped
     }
 
     /// Visits resident columns from the cursor, dropping up to `budget` sections outside the
-    /// window. Columns keep their data while any of their sections is inside it.
-    fn drop_sections_outside(&mut self, camera_section_y: i32, limit: i32, budget: usize) -> usize {
+    /// window. Columns keep their data while any of their sections is inside it. Returns the
+    /// number dropped and whether the whole column set was visited.
+    fn drop_sections_outside(
+        &mut self,
+        camera_section_y: i32,
+        limit: i32,
+        budget: usize,
+    ) -> (usize, bool) {
         let mut dropped = 0;
         let column_count = self.resident.columns().count();
         let mut cursor = self.vertical_residency_cursor;
@@ -62,7 +82,7 @@ impl WorldStream {
             }
         }
         self.vertical_residency_cursor = cursor;
-        dropped
+        (dropped, dropped < budget)
     }
 
     /// Removes one section's block data and its mesh, remembering it for the return trip.
