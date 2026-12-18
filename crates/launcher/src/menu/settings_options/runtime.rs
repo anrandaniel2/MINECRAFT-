@@ -60,6 +60,11 @@ impl SettingsOptions {
         settings.video.render_distance_chunks = self.value(SettingId::RenderDistance) as u8;
         settings.video.vertical_render_distance_sections =
             self.value(SettingId::VerticalRenderDistance) as u8;
+        settings.video.far_terrain = render_api::far_terrain::FarTerrainMode::from_index(
+            self.value(SettingId::FarTerrainLod),
+        );
+        settings.video.full_detail_distance_chunks =
+            self.value(SettingId::LodStartDistance).max(0) as u32;
         settings.video.chunk_occlusion_culling = self.value(SettingId::ChunkOcclusionCulling) != 0;
         settings.video.view_bobbing =
             ui::ViewBobbing::from_value(self.value(SettingId::ViewBobbing));

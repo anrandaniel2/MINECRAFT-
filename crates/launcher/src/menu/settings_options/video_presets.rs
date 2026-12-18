@@ -73,6 +73,20 @@ const PRESET_OPTIONS: &[PresetOption] = &[
         id: SettingId::VerticalRenderDistance,
         values: [Fixed(8), Default, Default],
     },
+    // Performance draws the far half of the view from summaries and stops full detail sooner;
+    // Balanced and Quality keep the device default.
+    PresetOption {
+        id: SettingId::FarTerrainLod,
+        values: [
+            Fixed(render_api::far_terrain::FarTerrainMode::On.index()),
+            Default,
+            Default,
+        ],
+    },
+    PresetOption {
+        id: SettingId::LodStartDistance,
+        values: [Fixed(8), Default, Default],
+    },
     PresetOption {
         id: SettingId::Msaa,
         values: [

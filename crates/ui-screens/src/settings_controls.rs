@@ -187,7 +187,11 @@ fn display_value(
         SettingId::MaxFramerate => {
             launcher::menu::settings_options::frame_rate_label(value, translate)
         }
-        SettingId::RenderDistance => {
+        SettingId::LodStartDistance if value == 0 => translate("options.lodStartDistanceAuto"),
+        SettingId::RenderDistance
+        | SettingId::VerticalRenderDistance
+        | SettingId::CloudDistance
+        | SettingId::LodStartDistance => {
             translate("options.renderDistanceFormat").replace("%s", &value.to_string())
         }
         _ => format!("{value}%"),

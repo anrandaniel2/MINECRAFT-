@@ -25,6 +25,10 @@ pub(super) fn locale_text(key: &str, language: Option<&str>) -> Option<&'static 
 pub(super) fn french_text(key: &str) -> Option<&'static str> {
     Some(match key {
         "options.renderDistanceFormat" => "%s tronçons",
+        "options.verticalRenderDistance" => "Distance verticale de rendu",
+        "options.farTerrainLod" => "LOD du terrain lointain",
+        "options.lodStartDistance" => "Distance de départ du LOD",
+        "options.lodStartDistanceAuto" => "Auto",
         "options.cloudDistance" | "options.cloudDistance.name" => "Distance des nuages",
         "options.cloudDistance.description" => {
             "Ajustez la distance d'affichage des nuages jusqu'à 128 tronçons avec fondu dans le brouillard."
@@ -671,6 +675,10 @@ pub(super) fn fallback(key: &str) -> &str {
             "UI scaling is unsupported on this monitor, most likely because of a low resolution."
         }
         "options.renderDistanceFormat" => "%s chunks",
+        "options.verticalRenderDistance" => "Vertical Render Distance",
+        "options.farTerrainLod" => "Far Terrain LOD",
+        "options.lodStartDistance" => "LOD Start Distance",
+        "options.lodStartDistanceAuto" => "Auto",
         "options.framerateLimit.max" => "Unlimited",
         "options.guiScale.optionName.description" => {
             "Select the size of the HUD and other UI elements to make them easier to use on different devices"

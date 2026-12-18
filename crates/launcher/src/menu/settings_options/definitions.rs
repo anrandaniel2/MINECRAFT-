@@ -361,6 +361,22 @@ macro_rules! settings {
     }
 }
 
+/// Far-terrain LOD, in the player's terms; indices follow `FarTerrainMode`'s saved order.
+pub const FAR_TERRAIN_CHOICES: &[SettingChoice] = &[
+    SettingChoice {
+        name: "far_terrain_auto",
+        label: "Auto",
+    },
+    SettingChoice {
+        name: "far_terrain_on",
+        label: "On",
+    },
+    SettingChoice {
+        name: "far_terrain_off",
+        label: "Off",
+    },
+];
+
 settings! {
     MacroModifier => "macro_modifier", dropdown("Macro Modifier", super::macro_modifier::MacroModifier::CHOICES, super::macro_modifier::MacroModifier::Alt as i32),
         [(SettingPanel::Keyboard, 4)], [], None, None;
@@ -390,10 +406,14 @@ settings! {
         [(SettingPanel::AccessibilityGameplay, 4)], [SettingsGroup::Accessibility], None, None;
     RenderDistance => "render_distance", slider("options.renderDistance", ui::MIN_RENDER_DISTANCE_CHUNKS as i32, render_api::MAX_VIEW_RADIUS_CHUNKS, ui::MIN_RENDER_DISTANCE_CHUNKS as i32),
         [(SettingPanel::VideoGraphics, 10)], [SettingsGroup::Video], None, None;
-    VerticalRenderDistance => "vertical_render_distance", slider("Vertical Render Distance", ui::MIN_VERTICAL_RENDER_DISTANCE_SECTIONS as i32, ui::MAX_VERTICAL_RENDER_DISTANCE_SECTIONS as i32, ui::DEFAULT_VERTICAL_RENDER_DISTANCE_SECTIONS as i32),
-        [(SettingPanel::VideoGraphics, 15)], [SettingsGroup::Video], None, None;
-    ChunkOcclusionCulling => "chunk_occlusion_culling", toggle("Chunk Occlusion Culling", render_api::DEFAULT_CHUNK_OCCLUSION_CULLING),
+    VerticalRenderDistance => "vertical_render_distance", slider("options.verticalRenderDistance", ui::MIN_VERTICAL_RENDER_DISTANCE_SECTIONS as i32, ui::MAX_VERTICAL_RENDER_DISTANCE_SECTIONS as i32, ui::DEFAULT_VERTICAL_RENDER_DISTANCE_SECTIONS as i32),
         [(SettingPanel::VideoGraphics, 11)], [SettingsGroup::Video], None, None;
+    FarTerrainLod => "far_terrain_lod", dropdown("options.farTerrainLod", FAR_TERRAIN_CHOICES, render_api::far_terrain::FarTerrainMode::Auto.index()),
+        [(SettingPanel::VideoGraphics, 16)], [SettingsGroup::Video], None, None;
+    LodStartDistance => "lod_start_distance", slider("options.lodStartDistance", 0, render_api::MAX_VIEW_RADIUS_CHUNKS, render_api::far_terrain::FULL_DETAIL_AUTO as i32),
+        [(SettingPanel::VideoGraphics, 17)], [SettingsGroup::Video], None, None;
+    ChunkOcclusionCulling => "chunk_occlusion_culling", toggle("Chunk Occlusion Culling", render_api::DEFAULT_CHUNK_OCCLUSION_CULLING),
+        [(SettingPanel::VideoGraphics, 12)], [SettingsGroup::Video], None, None;
     MaxFramerate => "max_framerate", slider("options.framerateLimit", MIN_FIXED_FRAME_RATE, FRAME_RATE_UNLIMITED, FRAME_RATE_UNLIMITED),
         [(SettingPanel::VideoGraphics, 1)], [SettingsGroup::Video], None, None;
     Msaa => "msaa", slider("options.msaa", ui::ANTI_ALIASING_SAMPLE_COUNTS[0] as i32, ui::ANTI_ALIASING_SAMPLE_COUNTS[ui::ANTI_ALIASING_SAMPLE_COUNTS.len() - 1] as i32, ui::DEFAULT_ANTI_ALIASING_SAMPLES as i32),
@@ -555,11 +575,11 @@ settings! {
     GuiScale => "gui_scale", host("options.guiScale.optionName"),
         [(SettingPanel::AccessibilityUi, 2), (SettingPanel::VideoAccessibility, 0)], [SettingsGroup::Video, SettingsGroup::Accessibility], None, None;
     RenderResolution => "render_resolution", slider("Render Resolution", ui::MIN_RENDER_SCALE_PERCENT as i32, ui::MAX_RENDER_SCALE_PERCENT as i32, ui::DEFAULT_RENDER_SCALE_PERCENT as i32),
-        [(SettingPanel::VideoGraphics, 12)], [SettingsGroup::Video], None, None;
-    RenderScaleSharpen => "render_scale_sharpen", toggle("FSR Sharpness", ui::DEFAULT_RENDER_SCALE_SHARPEN),
         [(SettingPanel::VideoGraphics, 13)], [SettingsGroup::Video], None, None;
-    DynamicLights => "dynamic_lights", toggle("Dynamic Lights", false),
+    RenderScaleSharpen => "render_scale_sharpen", toggle("FSR Sharpness", ui::DEFAULT_RENDER_SCALE_SHARPEN),
         [(SettingPanel::VideoGraphics, 14)], [SettingsGroup::Video], None, None;
+    DynamicLights => "dynamic_lights", toggle("Dynamic Lights", false),
+        [(SettingPanel::VideoGraphics, 15)], [SettingsGroup::Video], None, None;
     GraphicsApi => "graphics_api", dropdown("Graphics API", super::graphics_api::CHOICES, 0),
         [(SettingPanel::VideoBackend, 0)], [SettingsGroup::Video], None, None;
     VerboseLogging => "verbose_logging", toggle("Verbose logging", false),

@@ -561,7 +561,13 @@ impl Content<'_, '_> {
                 let [left, right] = self.inset();
                 let shown = match id {
                     SettingId::FieldOfView => format!("{value}°"),
-                    SettingId::RenderDistance | SettingId::CloudDistance => self
+                    SettingId::LodStartDistance if value == 0 => {
+                        self.word("options.lodStartDistanceAuto").to_owned()
+                    }
+                    SettingId::RenderDistance
+                    | SettingId::VerticalRenderDistance
+                    | SettingId::LodStartDistance
+                    | SettingId::CloudDistance => self
                         .word("options.renderDistanceFormat")
                         .replace("%s", &value.to_string()),
                     SettingId::MaxFramerate => {
