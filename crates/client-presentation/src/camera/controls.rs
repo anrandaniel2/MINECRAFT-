@@ -211,6 +211,10 @@ pub fn update_look(
     let raw = Vec2::from_array(input.look_delta()) * look::analog_frame_scale(mode, dt);
     let look_delta = if settings.feel().cinematic_camera {
         smoother.filter(raw, dt)
+    } else if mode == semantic_input::InputMode::Touch {
+        // Touch samples arrive faster than frames, so a frame's motion alternates around its
+        // average; the light low-pass evens that out and keeps the total turn exact.
+        smoother.filter_touch(raw, dt)
     } else {
         smoother.reset();
         raw

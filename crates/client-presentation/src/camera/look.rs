@@ -13,6 +13,12 @@ const ANALOG_DEGREES_PER_UNIT_AT_UNIT_CURVE: f32 = 0.15;
 const SLIDER_FULL_MULTIPLIER: f32 = 2.0;
 const ANALOG_REFERENCE_HZ: f32 = 60.0;
 const CINEMATIC_SECONDS_PER_E_FOLD: f32 = 0.06;
+/// Time constant of the light touch-turn low-pass. Touch events arrive on the display clock
+/// while frames land on the render clock, so a frame that is a little long collects two events
+/// and the next collects one: the turn is even in total but not frame to frame, which reads as
+/// choppy turning most of all while walking, when frames lengthen. Two or three frames of
+/// release spread that back out without the lag of the cinematic camera.
+const TOUCH_SECONDS_PER_E_FOLD: f32 = 0.022;
 
 /// Vanilla's derived game sensitivity, which sets the mouse look curve.
 ///
@@ -121,6 +127,9 @@ pub fn spyglass_turn_delta(delta: Vec2, scoping: bool, damping: f32) -> Vec2 {
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
 pub struct LookSmoother {
     pending: Vec2,
+    /// Touch motion held back by the light touch low-pass, kept apart from the cinematic one
+    /// so switching either on or off never dumps the other's backlog into one frame.
+    touch_pending: Vec2,
 }
 
 impl LookSmoother {
@@ -140,8 +149,32 @@ impl LookSmoother {
         out
     }
 
+    /// Spreads touch motion across the next frames, conserving the rotation it holds back.
+    /// The cinematic low-pass is the same filter with a longer constant, so a setting that
+    /// has both applies the cinematic one alone.
+    pub fn filter_touch(&mut self, delta: Vec2, delta_seconds: f32) -> Vec2 {
+        if !delta.is_finite() {
+            return Vec2::ZERO;
+        }
+        self.touch_pending += delta;
+        let seconds = if delta_seconds.is_finite() {
+            delta_seconds.max(0.0)
+        } else {
+            0.0
+        };
+        // A frame much longer than the constant would release less than half per frame, which
+        // turns the alternation this filter exists for into ringing it cannot damp, so the
+        // constant follows the frame out rather than letting the release collapse.
+        let constant = TOUCH_SECONDS_PER_E_FOLD.max(seconds * 1.1);
+        let release = 1.0 - (-seconds / constant).exp();
+        let out = self.touch_pending * release;
+        self.touch_pending -= out;
+        out
+    }
+
     pub fn reset(&mut self) {
         self.pending = Vec2::ZERO;
+        self.touch_pending = Vec2::ZERO;
     }
 }
 
@@ -245,5 +278,41 @@ mod tests {
             total += smoother.filter(Vec2::ZERO, 0.016);
         }
         assert!((total - Vec2::new(10.0, -4.0)).length() < 1e-3);
+    }
+
+    /// The touch low-pass rearranges a frame's motion across the following frames and returns
+    /// all of it, so even touch sampling cannot leave a turn short or overshot.
+    #[test]
+    fn touch_smoothing_conserves_rotation() {
+        let mut smoother = LookSmoother::default();
+        let mut total = smoother.filter_touch(Vec2::new(7.0, 3.0), 1.0 / 90.0);
+        for _ in 0..600 {
+            total += smoother.filter_touch(Vec2::ZERO, 1.0 / 90.0);
+        }
+        assert!((total - Vec2::new(7.0, 3.0)).length() < 1e-3);
+    }
+
+    /// Touch frames that alternate between one and two samples' worth of motion turn at a far
+    /// more even rate once the low-pass spreads them, while the average rate is unchanged.
+    #[test]
+    fn touch_smoothing_evens_an_alternating_touch_frame() {
+        let frame = 1.0 / 55.0;
+        let mut smoother = LookSmoother::default();
+        let mut even = Vec::new();
+        let mut odd = Vec::new();
+        for round in 0..200 {
+            let motion = if round % 2 == 0 { 1.0 } else { 2.0 };
+            let out = smoother.filter_touch(Vec2::new(motion, 0.0), frame).x;
+            if round >= 190 {
+                if round % 2 == 0 {
+                    even.push(out);
+                } else {
+                    odd.push(out);
+                }
+            }
+        }
+        let mean = |values: &[f32]| values.iter().sum::<f32>() / values.len() as f32;
+        let (even, odd) = (mean(&even), mean(&odd));
+        assert!((even - odd).abs() < 0.5 * (even + odd) / 2.0, "{even} vs {odd}");
     }
 }
