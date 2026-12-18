@@ -241,9 +241,11 @@ fn mesh_sub_chunk_core<
     // Greedy merging reads lighting only at the current slice's visible cells, which are
     // all rewritten before it runs, so one scratch serves every slice.
     let mut lighting_scratch = [PackedQuadLighting::default(); SIDE * SIDE];
-    // Runs of one block share emission; only registered values are memoized, so an
-    // unregistered value is still resolved, and counted as missing, once per face.
-    let mut known_emission: Option<(u32, bool)> = None;
+    // Emission is a property of the block, and exposed cells alternate between the handful of
+    // types a section holds, so one remembered value misses almost every lookup. The map is kept
+    // for the whole section: only registered values are memoized, so an unregistered value is
+    // still resolved, and counted as missing, every time it appears.
+    let mut known_emission = std::collections::HashMap::<u32, bool>::new();
     for face in Face::ALL {
         let columns = exposed_columns(palette_context, face, &masks, &neighbour_facts, &leaves);
         let resolver = CubeMaterialResolver {
@@ -269,13 +271,13 @@ fn mesh_sub_chunk_core<
                     visible &= visible - 1;
                     let coordinate = block_coordinate(face, slice, u, v);
                     let entry = facts.at(coordinate[0], coordinate[1], coordinate[2]);
-                    let emitting = match known_emission {
-                        Some((value, emitting)) if value == entry.network_value => emitting,
-                        _ => {
+                    let emitting = match known_emission.get(&entry.network_value) {
+                        Some(&emitting) => emitting,
+                        None => {
                             let block = visuals.resolve(network_id_mode, entry.network_value);
                             let emitting = block.light_properties().emission() > 0;
                             if block.is_known() {
-                                known_emission = Some((entry.network_value, emitting));
+                                known_emission.insert(entry.network_value, emitting);
                             }
                             emitting
                         }
