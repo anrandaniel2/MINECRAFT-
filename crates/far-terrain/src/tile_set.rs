@@ -15,6 +15,9 @@ use crate::{
     summary::COLUMN_SIDE,
 };
 
+/// Cores kept free for the frame, matching the world worker pool's reservation.
+const FRAME_CORES: usize = 2;
+
 #[derive(Default)]
 struct Tile {
     mesh: Option<Arc<TileMesh>>,
@@ -306,7 +309,7 @@ impl FarTiles {
         }
         self.in_flight += 1;
         let tx = self.tx.clone();
-        rayon::spawn(move || {
+        build_pool().spawn(move || {
             let decoded: Vec<(ColumnPos, ColumnSummary)> = columns
                 .into_iter()
                 .filter_map(|(pos, encoded)| {
@@ -320,7 +323,31 @@ impl FarTiles {
         true
     }
 
-    /// Installs a current build while retaining any visible coverage its evidence would lose.
+    /// Threads far-terrain builds run on: the machine's cores less the two the frame keeps.
+///
+/// Tile builds used to go through `rayon::spawn`, i.e. the process-wide pool sized to every core,
+/// so up to [`MAX_TILE_BUILDS`] tiles could be meshing on the threads the frame relies on. The
+/// world pool reserves those cores for exactly this reason; this pool does the same for far
+/// terrain, which has no other way to reach that reservation.
+fn build_pool() -> &'static rayon::ThreadPool {
+    static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
+    POOL.get_or_init(|| {
+        let cores = std::thread::available_parallelism().map_or(1, usize::from);
+        let threads = cores.saturating_sub(FRAME_CORES).max(1);
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .thread_name(|index| format!("far-terrain-{index}"))
+            .build()
+            .unwrap_or_else(|_| {
+                rayon::ThreadPoolBuilder::new()
+                    .num_threads(1)
+                    .build()
+                    .expect("a one-thread far-terrain pool always builds")
+            })
+    })
+}
+
+/// Installs a current build while retaining any visible coverage its evidence would lose.
     fn accept_mesh(&mut self, built: Built) {
         let Some(tile) = self.selected.get_mut(&built.key) else {
             return;
