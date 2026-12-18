@@ -61,6 +61,7 @@ impl WorldStream {
         budget: usize,
     ) -> (usize, bool) {
         let mut dropped = 0;
+        let mut evicted: Vec<SubChunkKey> = Vec::new();
         let column_count = self.resident.columns().count();
         let mut cursor = self.vertical_residency_cursor;
         let mut examined = 0;
@@ -82,10 +83,16 @@ impl WorldStream {
             for victim in victims {
                 if self.drop_section(victim) {
                     dropped += 1;
+                    evicted.push(victim);
                 }
             }
         }
         self.vertical_residency_cursor = cursor;
+        if !evicted.is_empty() {
+            // Overlapping neighbourhoods make the union far smaller than the sum, which is the
+            // same reason a column unload marks once instead of 27 times per section.
+            self.mark_changed_sources(&evicted, Instant::now());
+        }
         (dropped, dropped < budget)
     }
 
@@ -104,7 +111,9 @@ impl WorldStream {
             self.refresh_block_entity_visuals_for_sub_chunk(key);
         }
         self.vertical_evicted.insert(key);
-        self.mark_changed_sources([key], Instant::now());
+        // The caller marks the dependents of the whole sweep once. Marking here made every
+        // evicted section invalidate its own 27-neighbourhood, so a sweep over a few hundred
+        // sections became a five-figure remesh burst.
         true
     }
 
