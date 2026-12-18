@@ -193,7 +193,7 @@ impl RequestQueue {
             unreachable!("selection names ready work");
         };
         let identity = RequestIdentity::from(&request);
-        if self.popped.len() >= OUTBOUND_REQUEST_CAPACITY
+        if self.popped.len() >= outbound_request_capacity()
             && !self.popped.contains_key(&identity)
             && let Some(oldest) = self
                 .popped

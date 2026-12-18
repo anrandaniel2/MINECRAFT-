@@ -198,7 +198,7 @@ impl WorldStream {
         &mut self,
         request: PendingSubChunkRequest,
     ) -> Result<(), Box<PendingSubChunkRequest>> {
-        if self.requests.queue.len() >= OUTBOUND_REQUEST_CAPACITY {
+        if self.requests.queue.len() >= outbound_request_capacity() {
             return Err(Box::new(request));
         }
         self.requests.queue.retry_front(request);
@@ -382,7 +382,7 @@ impl WorldStream {
                     debug_assert!(placed);
                     reservation = None;
                 }
-                _ if self.requests.queue.len() >= OUTBOUND_REQUEST_CAPACITY => {
+                _ if self.requests.queue.len() >= outbound_request_capacity() => {
                     self.requests.deferred_recovery.push_back(request);
                 }
                 _ => {
@@ -405,7 +405,7 @@ impl WorldStream {
         if let Some(sequence) = sequence {
             return self.requests.queue.replace_reservation(sequence, request);
         }
-        if self.requests.queue.len() >= OUTBOUND_REQUEST_CAPACITY {
+        if self.requests.queue.len() >= outbound_request_capacity() {
             return false;
         }
         self.requests.queue.push_ready(request, retry);

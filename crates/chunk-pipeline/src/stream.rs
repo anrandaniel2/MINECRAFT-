@@ -143,6 +143,28 @@ use client_world::ingestion::MAX_ADMITTED_HEAVY_EVENTS;
 pub const MAX_IN_FLIGHT_DECODE_JOBS: usize = MAX_ADMITTED_HEAVY_EVENTS;
 pub const DECODE_DISPATCH_BUDGET_PER_POLL: usize = MAX_ADMITTED_HEAVY_EVENTS;
 pub const OUTBOUND_REQUEST_CAPACITY: usize = 64;
+
+/// Columns admitted into one outbound request packet: [`OUTBOUND_REQUEST_CAPACITY`] unless
+/// `CINNABAR_REQUEST_CAPACITY` asks for another count.
+///
+/// The protocol carries up to [`MAX_SUB_CHUNK_REQUESTS`] sub-chunk offsets in one request, so the
+/// column count is bounded by that, not by server behaviour: the only thing stopping this client
+/// from keeping more of the server's sender threads busy is this number. Default behaviour is
+/// unchanged; the knob exists to measure on device whether the queue is what limits fill time.
+#[must_use]
+pub fn outbound_request_capacity() -> usize {
+    const ENV: &str = "CINNABAR_REQUEST_CAPACITY";
+    static CAPACITY: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *CAPACITY.get_or_init(|| {
+        // Request assembly cuts a packet at the protocol's offset limit, so the ceiling here only
+        // bounds how much intent state one client keeps queued.
+        let ceiling = OUTBOUND_REQUEST_CAPACITY * 8;
+        std::env::var(ENV)
+            .ok()
+            .and_then(|value| value.trim().parse::<usize>().ok())
+            .map_or(OUTBOUND_REQUEST_CAPACITY, |value| value.clamp(1, ceiling))
+    })
+}
 pub const DEFERRED_RETRY_CAPACITY: usize = 64;
 pub const MAX_SUB_CHUNK_RETRIES: u8 = 2;
 pub const SUB_CHUNK_RESPONSE_TIMEOUT: Duration = Duration::from_secs(2);

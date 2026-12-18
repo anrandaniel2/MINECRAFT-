@@ -41,6 +41,15 @@ impl WorldStream {
         let mut retained = Vec::new();
         let mut intents = intents.into_iter();
         while let Some(intent) = intents.next() {
+            // One request carries at most `MAX_SUB_CHUNK_REQUESTS` offsets. A column never spans
+            // more than `MAX_SUB_CHUNK_COLUMN_HEIGHT` of them, so stopping this far ahead of the
+            // limit leaves the packet provably inside it; the rest go back for the next request.
+            if members.len() > MAX_SUB_CHUNK_REQUESTS.saturating_sub(MAX_SUB_CHUNK_COLUMN_HEIGHT) {
+                for deferred in std::iter::once(intent).chain(intents).rev() {
+                    self.requests.queue.retry_front(deferred);
+                }
+                break;
+            }
             let before = members.len();
             for key in intent.keys() {
                 if !self.requests.matches_demand(key, intent.demand) {
@@ -107,7 +116,7 @@ impl WorldStream {
                 .any(|key| self.requests.matches_demand(key, intent.demand))
         };
         if self.requests.queue.len() + batch.intents.iter().filter(|intent| live(intent)).count()
-            > OUTBOUND_REQUEST_CAPACITY
+            > outbound_request_capacity()
         {
             return Err(batch);
         }

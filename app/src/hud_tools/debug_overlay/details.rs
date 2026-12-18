@@ -104,9 +104,10 @@ impl DebugContext<'_, '_> {
             stats.in_flight_light_jobs
         ));
         lines.left.push(format_args!(
-            "Chunk requests: {} queued / {} waiting / {} retries",
+            "Chunk requests: {} queued / {}/{} waiting / {} retries",
             stream.pending_request_count(),
             stats.awaiting_sub_chunk_responses,
+            chunk_pipeline::outbound_request_capacity(),
             stats.pending_retry_requests
         ));
         lines.left.push(format_args!(
