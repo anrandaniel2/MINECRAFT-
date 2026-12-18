@@ -257,7 +257,7 @@ impl SurfaceScan {
                             top,
                             rgb: context.colours.tinted(material, tints()),
                             depth: 1,
-                            material: material_id(material),
+                            material: material_id(Some(material)),
                         };
                         None
                     }

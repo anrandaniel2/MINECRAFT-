@@ -323,30 +323,6 @@ impl FarTiles {
         true
     }
 
-    /// Threads far-terrain builds run on: the machine's cores less the two the frame keeps.
-///
-/// Tile builds used to go through `rayon::spawn`, i.e. the process-wide pool sized to every core,
-/// so up to [`MAX_TILE_BUILDS`] tiles could be meshing on the threads the frame relies on. The
-/// world pool reserves those cores for exactly this reason; this pool does the same for far
-/// terrain, which has no other way to reach that reservation.
-fn build_pool() -> &'static rayon::ThreadPool {
-    static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
-    POOL.get_or_init(|| {
-        let cores = std::thread::available_parallelism().map_or(1, usize::from);
-        let threads = cores.saturating_sub(FRAME_CORES).max(1);
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .thread_name(|index| format!("far-terrain-{index}"))
-            .build()
-            .unwrap_or_else(|_| {
-                rayon::ThreadPoolBuilder::new()
-                    .num_threads(1)
-                    .build()
-                    .expect("a one-thread far-terrain pool always builds")
-            })
-    })
-}
-
 /// Installs a current build while retaining any visible coverage its evidence would lose.
     fn accept_mesh(&mut self, built: Built) {
         let Some(tile) = self.selected.get_mut(&built.key) else {
@@ -428,6 +404,30 @@ fn contains(outer: TileKey, inner: TileKey) -> bool {
     let ([ox, oz], ow) = (outer.origin(), outer.width_blocks());
     let ([ix, iz], iw) = (inner.origin(), inner.width_blocks());
     ox <= ix && oz <= iz && ix + iw <= ox + ow && iz + iw <= oz + ow
+}
+
+/// Threads far-terrain builds run on: the machine's cores less the two the frame keeps.
+///
+/// Tile builds used to go through `rayon::spawn`, i.e. the process-wide pool sized to every core,
+/// so up to [`MAX_TILE_BUILDS`] tiles could be meshing on the threads the frame relies on. The
+/// world pool reserves those cores for exactly this reason; this pool does the same for far
+/// terrain, which has no other way to reach that reservation.
+fn build_pool() -> &'static rayon::ThreadPool {
+    static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
+    POOL.get_or_init(|| {
+        let cores = std::thread::available_parallelism().map_or(1, usize::from);
+        let threads = cores.saturating_sub(FRAME_CORES).max(1);
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .thread_name(|index| format!("far-terrain-{index}"))
+            .build()
+            .unwrap_or_else(|_| {
+                rayon::ThreadPoolBuilder::new()
+                    .num_threads(1)
+                    .build()
+                    .expect("a one-thread far-terrain pool always builds")
+            })
+    })
 }
 
 #[cfg(test)]
