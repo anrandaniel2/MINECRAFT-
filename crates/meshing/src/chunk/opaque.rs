@@ -332,6 +332,32 @@ pub(crate) fn greedy_slice(
     output: &mut CubeMeshOutput<'_>,
 ) {
     let facts = resolver.facts;
+    // Keys compared once per cell, as masks, instead of once per merge candidate.
+    //
+    // `run` holds bit `u` where `(u, v)` and `(u + 1, v)` share a material and lighting key, and
+    // `below` holds bit `u` where `(u, v)` and `(u, v + 1)` do. Merging then reads both widths and
+    // every height step out of those words with `trailing_zeros`: no candidate cell is compared
+    // again for each row of a slab, which is what made a merged 16x16 face cost 256 comparisons
+    // instead of the 32 the masks take.
+    let mut run = [0_u64; SIDE];
+    let mut below = [0_u64; SIDE];
+    for v in 0..SIDE {
+        let mut runs = 0_u64;
+        let mut belows = 0_u64;
+        for u in 0..SIDE {
+            let time = (materials[v][u], lighting_scratch[v * SIDE + u]);
+            if u + 1 < SIDE && (materials[v][u + 1], lighting_scratch[v * SIDE + u + 1]) == time {
+                runs |= 1_u64 << u;
+            }
+            if v + 1 < SIDE
+                && (materials[v + 1][u], lighting_scratch[(v + 1) * SIDE + u]) == time
+            {
+                belows |= 1_u64 << u;
+            }
+        }
+        run[v] = runs;
+        below[v] = belows;
+    }
     for v in 0..SIDE {
         while rows[v] != 0 {
             let u = rows[v].trailing_zeros() as usize;
@@ -357,30 +383,22 @@ pub(crate) fn greedy_slice(
             // that choice across the run, so merging trades per-cell variation for quads.
             // The atlas still tiles once per block across a merged quad.
 
-            let shifted = rows[v] >> u;
-            let binary_width = (!shifted).trailing_zeros() as usize;
-            let binary_width = binary_width.min(SIDE - u);
-            let mut width = 1;
-            while !positional
-                && width < binary_width
-                && materials[v][u + width] == material_id
-                && lighting_scratch[v * SIDE + u + width] == lighting
-            {
-                width += 1;
-            }
+            // Contiguous exposed cells and contiguous equal keys, both as word widths.
+            let exposed = (!(rows[v] >> u)).trailing_zeros() as usize;
+            let equal = (!(run[v] >> u)).trailing_zeros() as usize;
+            let width = if positional {
+                1
+            } else {
+                (1 + equal.min(SIDE - u - 1)).min(exposed).min(SIDE - u)
+            };
 
             let span = ((1_u64 << width) - 1) << u;
             let mut height = 1;
-            'height: while !positional && v + height < SIDE && rows[v + height] & span == span {
-                let candidates = &materials[v + height][u..u + width];
-                if candidates.iter().any(|&candidate| candidate != material_id) {
-                    break 'height;
-                }
-                let start = (v + height) * SIDE + u;
-                let lights = &lighting_scratch[start..start + width];
-                if lights.iter().any(|&candidate| candidate != lighting) {
-                    break 'height;
-                }
+            while !positional
+                && v + height < SIDE
+                && rows[v + height] & span == span
+                && below[v + height - 1] & span == span
+            {
                 height += 1;
             }
 
