@@ -181,6 +181,18 @@ That means L1/L2 do **not** need a new pipeline, a new vertex format or a new dr
 4. `far_fragment` to read the id, `textureSampleLevel(atlas, sampler, uv, f32(level) + BASE_MIP)`
    and multiply by shade and the summary's light instead of the constant `vec2(0.0, 15.0)`.
 
+**Where the atlas lives (found while starting step 3):** the near-terrain shader samples five
+block atlas pages, each a `texture_2d_array<f32>` - `block_textures_page_0..4` at bindings 4, 5,
+19, 20 and 21 of `crates/render/src/chunk.wesl`, with the material-to-page/layer/uv mapping done
+in the chunk vertex stage from the packed quad's material id. Far terrain has none of that: its
+group 0 holds only view, quads, tiles, `colours` and `near_columns`.
+
+So step 3 is not just a shader edit - the far pipeline's bind group must gain the same page
+array(s) plus a sampler, and the mapping from a `SurfaceCell` material id to (page, layer, uv)
+must come from the same table the chunk path uses. That is the piece still outstanding; it is a
+bind-group layout change across `far_terrain/gpu.rs` and the shader, and it wants its own build
+rather than being appended to a batch that has already queued twelve changes.
+
 `textureSampleLevel` with an explicit level is what makes the change **visible**: level 0 samples
 the crisp atlas, level 4 samples the averaged mip, and the transition between them is the whole
 feature. Sampling with implicit derivatives instead would make the mip depend on screen coverage
