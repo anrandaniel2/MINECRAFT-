@@ -324,6 +324,7 @@ const fn neighbour_boundary_coordinate(face: Face, u: usize, v: usize) -> [usize
 
 pub(crate) fn greedy_slice(
     resolver: &CubeMaterialResolver<'_, '_, '_>,
+    materials: &[[u32; SIDE]; SIDE],
     face: Face,
     slice: usize,
     rows: &mut [u64; SIDE],
@@ -335,8 +336,10 @@ pub(crate) fn greedy_slice(
         while rows[v] != 0 {
             let u = rows[v].trailing_zeros() as usize;
             let origin = block_coordinate(face, slice, u, v);
-            let origin_entry = facts.at(origin[0], origin[1], origin[2]);
-            let material_id = resolver.face_material(origin, origin_entry, face);
+            // Resolved once per cell by the caller. The merge below compares these ids, so a
+            // candidate costs one array read instead of another material resolution: the
+            // width and height scans visit a cell of a merged slab once per row otherwise.
+            let material_id = materials[v][u];
             let lighting = lighting_scratch[v * SIDE + u];
             let material = output.materials[material_id as usize];
             // Native leaf faces have block-local rotations and clamped
@@ -345,7 +348,10 @@ pub(crate) fn greedy_slice(
                 // Mixed biomes vary tint per block; one-block faces let the renderer blend
                 // it once per face rather than once per pixel.
                 || (output.split_tinted_faces
-                    && material.flags & assets::MATERIAL_FLAG_TINT_MASK != 0);
+                    && material.flags & assets::MATERIAL_FLAG_TINT_MASK != 0)
+                // The diagnostic material merges only when two cells are the same block and the
+                // same palette entry, which a material id cannot express, so it never merges.
+                || material_id == assets::DIAGNOSTIC_MATERIAL;
             // Weighted texture variants and isotropic quarter-turns are deliberately not
             // positional: the renderer resolves both from the quad's first block and repeats
             // that choice across the run, so merging trades per-cell variation for quads.
@@ -355,34 +361,25 @@ pub(crate) fn greedy_slice(
             let binary_width = (!shifted).trailing_zeros() as usize;
             let binary_width = binary_width.min(SIDE - u);
             let mut width = 1;
-            while !positional && width < binary_width && {
-                let [x, y, z] = block_coordinate(face, slice, u + width, v);
-                let candidate = facts.at(x, y, z);
-                let candidate_material = resolver.face_material([x, y, z], candidate, face);
-                same_greedy_identity(origin_entry, candidate, material_id, candidate_material)
-                    && lighting_scratch[v * SIDE + u + width] == lighting
-            } {
+            while !positional
+                && width < binary_width
+                && materials[v][u + width] == material_id
+                && lighting_scratch[v * SIDE + u + width] == lighting
+            {
                 width += 1;
             }
 
             let span = ((1_u64 << width) - 1) << u;
             let mut height = 1;
             'height: while !positional && v + height < SIDE && rows[v + height] & span == span {
-                for offset in 0..width {
-                    let [x, y, z] = block_coordinate(face, slice, u + offset, v + height);
-                    let candidate = facts.at(x, y, z);
-                    let candidate_material = resolver.face_material([x, y, z], candidate, face);
-                    if !same_greedy_identity(
-                        origin_entry,
-                        candidate,
-                        material_id,
-                        candidate_material,
-                    ) {
-                        break 'height;
-                    }
-                    if lighting_scratch[(v + height) * SIDE + u + offset] != lighting {
-                        break 'height;
-                    }
+                let candidates = &materials[v + height][u..u + width];
+                if candidates.iter().any(|&candidate| candidate != material_id) {
+                    break 'height;
+                }
+                let start = (v + height) * SIDE + u;
+                let lights = &lighting_scratch[start..start + width];
+                if lights.iter().any(|&candidate| candidate != lighting) {
+                    break 'height;
                 }
                 height += 1;
             }
@@ -402,22 +399,12 @@ pub(crate) fn greedy_slice(
                 crate::is_single_sided_opaque(output.materials, material_id),
             );
             if material_id == assets::DIAGNOSTIC_MATERIAL {
-                output.diagnostic_geometry.record(origin_entry);
+                output
+                    .diagnostic_geometry
+                    .record(facts.at(origin[0], origin[1], origin[2]));
             }
         }
     }
-}
-
-fn same_greedy_identity(
-    origin: ResolvedPaletteEntry,
-    candidate: ResolvedPaletteEntry,
-    origin_material: u32,
-    candidate_material: u32,
-) -> bool {
-    origin_material == candidate_material
-        && (origin_material != assets::DIAGNOSTIC_MATERIAL
-            || (origin.network_value == candidate.network_value
-                && origin.sequential_id == candidate.sequential_id))
 }
 
 pub(crate) const fn block_coordinate(face: Face, slice: usize, u: usize, v: usize) -> [usize; 3] {

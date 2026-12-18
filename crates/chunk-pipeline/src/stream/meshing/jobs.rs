@@ -708,6 +708,11 @@ impl WorldStream {
             return None;
         }
         self.stats.max_mesh_duration = self.stats.max_mesh_duration.max(completion.duration);
+        self.stats.completed_mesh_jobs = self.stats.completed_mesh_jobs.saturating_add(1);
+        self.stats.total_mesh_duration = self
+            .stats
+            .total_mesh_duration
+            .saturating_add(completion.duration);
         self.stats.last_mesh_completion_at = Some(Instant::now());
         let dirty = self
             .revisions

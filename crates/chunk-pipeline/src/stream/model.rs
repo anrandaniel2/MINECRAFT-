@@ -583,6 +583,10 @@ pub struct WorldStreamStats {
     pub max_mesh_dispatch_wait: Duration,
     pub max_decode_duration: Duration,
     pub max_mesh_duration: Duration,
+    /// Completed mesh jobs and their summed worker time, so the overlay can show the typical
+    /// job beside the peak: a peak is a wall-clock maximum and a preempted worker inflates it.
+    pub completed_mesh_jobs: u64,
+    pub total_mesh_duration: Duration,
     pub max_light_duration: Duration,
     pub max_remesh_latency: Duration,
     pub last_chunk_commit_at: Option<Instant>,

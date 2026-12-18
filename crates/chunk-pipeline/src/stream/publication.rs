@@ -403,6 +403,8 @@ impl WorldStream {
         self.stats.max_mesh_dispatch_wait = Duration::ZERO;
         self.stats.max_decode_duration = Duration::ZERO;
         self.stats.max_mesh_duration = Duration::ZERO;
+        self.stats.completed_mesh_jobs = 0;
+        self.stats.total_mesh_duration = Duration::ZERO;
         self.stats.max_light_duration = Duration::ZERO;
         self.stats.max_remesh_latency = Duration::ZERO;
         self.stats.last_chunk_commit_at = None;

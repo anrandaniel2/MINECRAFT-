@@ -146,6 +146,11 @@ impl DebugContext<'_, '_> {
             stats.max_mesh_duration.as_secs_f64() * 1_000.0
         ));
         lines.right.push(format_args!(
+            "Mesh mean {:.2} ms over {} jobs",
+            mean_mesh_ms(stats.total_mesh_duration, stats.completed_mesh_jobs),
+            stats.completed_mesh_jobs
+        ));
+        lines.right.push(format_args!(
             "Peak light {:.2} ms / remesh {:.2} ms",
             stats.max_light_duration.as_secs_f64() * 1_000.0,
             stats.max_remesh_latency.as_secs_f64() * 1_000.0
@@ -367,6 +372,14 @@ fn optional_radius(value: Option<i32>) -> impl Display {
 }
 
 struct Radius(Option<i32>);
+
+/// Mean worker time of one mesh job since the counters began; zero before the first job.
+fn mean_mesh_ms(total: std::time::Duration, jobs: u64) -> f64 {
+    if jobs == 0 {
+        return 0.0;
+    }
+    total.as_secs_f64() * 1_000.0 / jobs as f64
+}
 
 impl Display for Radius {
     /// Writes the optional value into the existing formatter buffer.

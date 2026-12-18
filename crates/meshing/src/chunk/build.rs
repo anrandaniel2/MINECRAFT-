@@ -246,6 +246,17 @@ fn mesh_sub_chunk_core<
     let mut known_emission: Option<(u32, bool)> = None;
     for face in Face::ALL {
         let columns = exposed_columns(palette_context, face, &masks, &neighbour_facts, &leaves);
+        let resolver = CubeMaterialResolver {
+            context: palette_context,
+            facts: &facts,
+            neighbour_facts: &neighbour_facts,
+            seasonal_coverage: seasonal_coverage.as_ref(),
+            leaves: &leaves,
+        };
+        // One material resolution per exposed cell, which the merge then reads instead of
+        // resolving each candidate again for every row of a merged slab. Every cell a slice
+        // merges is rewritten below before the merge reads it, so one plane serves all slices.
+        let mut materials = [[0_u32; SIDE]; SIDE];
         for slice in 0..SIDE {
             let mut rows = [0_u64; SIDE];
             for (v, row) in rows.iter_mut().enumerate() {
@@ -276,19 +287,15 @@ fn mesh_sub_chunk_core<
                         crate::lighting::cube_face_positions(face),
                         emitting,
                     );
+                    materials[v][u] = resolver.face_material(coordinate, entry, face);
                 }
             }
             if rows.iter().all(|&row| row == 0) {
                 continue;
             }
             greedy_slice(
-                &CubeMaterialResolver {
-                    context: palette_context,
-                    facts: &facts,
-                    neighbour_facts: &neighbour_facts,
-                    seasonal_coverage: seasonal_coverage.as_ref(),
-                    leaves: &leaves,
-                },
+                &resolver,
+                &materials,
                 face,
                 slice,
                 &mut rows,
