@@ -71,7 +71,9 @@ impl WorldStream {
     }
 
     /// Changes when section requirements or near membership can change the render target.
-    pub fn terrain_publication_revision(&self) -> (u64, u64, u64, u64, usize, Option<i32>) {
+    pub fn terrain_publication_revision(
+        &self,
+    ) -> (u64, u64, u64, u64, usize, Option<i32>, (Option<i32>, i32)) {
         (
             self.revisions.next_revision,
             self.near_drawn.revision,
@@ -79,7 +81,22 @@ impl WorldStream {
             self.known_air.membership_revision(),
             self.loaded_columns.len(),
             self.full_detail_radius(),
+            self.vertical_window_revision(),
         )
+    }
+
+    /// The vertical window and the section the camera is in.
+    ///
+    /// Sections outside the window are not published, so a publication that crosses the window
+    /// edge — by the camera entering another section or by the setting changing — has to run
+    /// again, exactly like a change of full-detail radius.
+    fn vertical_window_revision(&self) -> (Option<i32>, i32) {
+        let window = self.vertical_mesh_window;
+        if window == i32::MAX {
+            return (None, 0);
+        }
+        let camera = floor_to_i32(self.last_camera_position[1]).div_euclid(16);
+        (Some(window), camera)
     }
 
     /// Describes near geometry and delivered air from source and dirty-revision indexes.
@@ -106,6 +123,9 @@ impl WorldStream {
                             .unwrap_or(0);
                         (key, generation)
                     })
+                    // A section outside the vertical window is drawn by nobody: publishing it
+                    // would keep geometry on screen that the setting excluded.
+                    .filter(|&(key, _)| self.admits_vertical_window(key))
                     .collect::<std::collections::HashMap<_, _>>();
                 (!keys.is_empty()).then_some((column, keys))
             })

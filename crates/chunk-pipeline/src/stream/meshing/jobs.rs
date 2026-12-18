@@ -380,16 +380,46 @@ impl WorldStream {
         drop(dispatch);
         dispatched
     }
+    /// Whether `key` is inside the vertical mesh window around the camera.
+    ///
+    /// A section outside it is treated exactly like one that became air: it needs no geometry,
+    /// so the mesh lane routes it to removal and any mesh it still holds is retired instead of
+    /// rebuilt. That is what makes the window bound what is *drawn*, not only what is built —
+    /// previously the window only withheld new dispatches, so every section meshed before the
+    /// setting moved kept its geometry on screen for the rest of the session.
+    pub(in crate::stream) fn admits_vertical_window(&self, key: SubChunkKey) -> bool {
+        let window = self.vertical_mesh_window;
+        if window == i32::MAX {
+            return true;
+        }
+        let camera_section_y = floor_to_i32(self.last_camera_position[1]).div_euclid(16);
+        // A camera outside the dimension (a loading or spectator pose) keeps every section, so
+        // the world is meshed before the camera arrives.
+        if let Some(range) = self
+            .authority
+            .dimension_range(self.authority.current_dimension())
+        {
+            let count = i32::try_from(range.sub_chunk_count).unwrap_or(i32::MAX);
+            let base = range.base_sub_chunk_y;
+            let end = base.saturating_add(count);
+            if camera_section_y < base || camera_section_y >= end {
+                return true;
+            }
+        }
+        (key.y - camera_section_y).abs() <= window
+    }
+
     /// Whether `key` still needs a worker-built mesh rather than a removal.
     pub(in crate::stream) fn mesh_requires_geometry(&self, key: SubChunkKey) -> bool {
-        requires_geometry(
-            &self.full_detail,
-            &self.resident,
-            &self.known_air,
-            self.authority.terrain(),
-            self.classifier,
-            key,
-        )
+        self.admits_vertical_window(key)
+            && requires_geometry(
+                &self.full_detail,
+                &self.resident,
+                &self.known_air,
+                self.authority.terrain(),
+                self.classifier,
+                key,
+            )
     }
     /// Returns an unexamined lane or probe record; FIFO retries are already retained.
     fn requeue_mesh_candidate(
@@ -788,8 +818,9 @@ impl WorldStream {
         self.vertical_mesh_window
     }
 
-    /// Bounds meshing, uploads and the GPU arena to a vertical window around the camera.
-    /// Resident block data is untouched, so collisions, mining and lighting are unaffected.
+    /// Bounds meshing, publication, uploads and the GPU arena to a vertical window around the
+    /// camera. Resident block data is untouched, so collisions, mining and lighting are
+    /// unaffected — [`Self::maintain_vertical_residency`] is what bounds the data.
     pub fn set_vertical_mesh_window(&mut self, sections: i32) {
         let sections = sections.max(0);
         if self.vertical_mesh_window == sections {
