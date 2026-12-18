@@ -443,19 +443,23 @@ impl WorldStream {
         }
         self.mark_dirty_exact_with_priority(key, now, urgent);
     }
-    /// Marks every mesh that samples this section, returning how many were marked.
+    /// Marks every mesh that samples any of `sources`, marking each mesh once.
     ///
-    /// This is the removal side of the halo: a section leaving the light set can be sampled by any
-    /// of its 27 neighbours, so the fan-out is real here rather than assumed.
-    pub(super) fn mark_mesh_neighbourhood_dirty(
+    /// A removal burst unloads a column's sections together, and their 27-neighbour
+    /// neighbourhoods overlap almost completely: marking the union once turns a burst of
+    /// `27 * sections` marks into a few dozen distinct ones.
+    pub(super) fn mark_mesh_dependents_of_sources(
         &mut self,
-        source: SubChunkKey,
+        sources: &[SubChunkKey],
         now: Instant,
     ) -> usize {
-        let mut marked = 0_usize;
-        for dependent in source.mesh_neighbourhood_dependents() {
+        let mut dependents = BTreeSet::new();
+        for source in sources {
+            dependents.extend(source.mesh_neighbourhood_dependents());
+        }
+        let marked = dependents.len();
+        for dependent in dependents {
             self.mark_dirty_exact(dependent, now);
-            marked += 1;
         }
         self.stats.mesh_invalidations = self
             .stats

@@ -225,6 +225,7 @@ impl WorldStream {
                 })
             })
             .filter(|(_, cells)| cells.len() <= MAX_SEEDED_LIGHT_CELLS);
+        let mut removed_sources = Vec::new();
         for key in &sources {
             if self.resident.contains(key) {
                 self.lighting.next_block_generation =
@@ -240,7 +241,9 @@ impl WorldStream {
                     LightSubChunkKind::Unknown
                 };
                 if expected_kind == LightSubChunkKind::Unknown {
-                    self.remove_light_key(*key);
+                    if self.drop_light_key_for_halo(*key) {
+                        removed_sources.push(*key);
+                    }
                     continue;
                 }
                 if self.lighting.store.kind(*key) != expected_kind {
@@ -260,9 +263,16 @@ impl WorldStream {
                         LightSubChunkKind::Unknown => unreachable!(),
                     }
                 }
-            } else {
-                self.remove_light_key(*key);
+            } else if self.drop_light_key_for_halo(*key) {
+                removed_sources.push(*key);
             }
+        }
+        if !removed_sources.is_empty() {
+            let marked = self.mark_mesh_dependents_of_sources(&removed_sources, Instant::now());
+            self.stats.mesh_invalidations_from_removal = self
+                .stats
+                .mesh_invalidations_from_removal
+                .saturating_add(marked as u64);
         }
         let dependents = sources
             .iter()
@@ -289,17 +299,24 @@ impl WorldStream {
         }
     }
     pub(in crate::stream) fn remove_light_key(&mut self, key: SubChunkKey) {
-        let invalidates_mesh_halo = self.lighting.store.light(key).is_some()
-            || self.lighting.ownership.contains_key(&key)
-            || self.lighting.direct_sky.contains_key(&key);
-        if invalidates_mesh_halo {
-            let marked = self.mark_mesh_neighbourhood_dirty(key, Instant::now());
+        if self.drop_light_key_for_halo(key) {
+            let marked = self.mark_mesh_dependents_of_sources(&[key], Instant::now());
             self.stats.mesh_invalidations_from_removal = self
                 .stats
                 .mesh_invalidations_from_removal
                 .saturating_add(marked as u64);
         }
+    }
+    /// Forgets one source's light, reporting whether its halo still needs invalidating.
+    ///
+    /// Split out so a burst of removals can invalidate the union of their neighbourhoods once,
+    /// instead of once per source.
+    fn drop_light_key_for_halo(&mut self, key: SubChunkKey) -> bool {
+        let invalidates_mesh_halo = self.lighting.store.light(key).is_some()
+            || self.lighting.ownership.contains_key(&key)
+            || self.lighting.direct_sky.contains_key(&key);
         self.lighting.remove_key(key);
+        invalidates_mesh_halo
     }
 
     #[cfg(test)]
