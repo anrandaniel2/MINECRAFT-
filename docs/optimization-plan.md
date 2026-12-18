@@ -157,6 +157,93 @@ A light, total-rotation-conserving low-pass now runs on touch look only
   (`launcher/src/menu/settings_options/definitions.rs`), which is why adding LOD rows was a
   small, low-risk change.
 
+## 3a. Prior art: what the fast implementations actually do
+
+Researched the fast open-source voxel meshers. The gap between them and this engine's mesher
+is not 2x, it is orders of magnitude, and the reason is a specific technique:
+
+**Binary greedy meshing (BGM).** `cgerikj/binary-greedy-meshing` (C++, MIT) reports **50-200 us
+per chunk, 74 us average single-threaded**, on chunks of 62^3 - that is 238 000 voxels, 58x the
+voxels of our 16^3 section. The Rust port `Inspirateur/binary-greedy-meshing` (MIT, on
+crates.io, used by the Bevy voxel game Riverbed) reports **65-100 us** for the same volume,
+about **30x faster than `block-mesh-rs`** (~3 ms) on the same machine. Its own `fast_mesh` entry
+point is ~4x faster than its `mesh` entry point, because it takes precomputed opacity and
+transparency masks instead of building them per call.
+
+Scaled to our section size, that is **roughly 10-30 us per 16^3 section**. Against the 125 ms
+peak job measured on the device, our mesher is ~1000x off - which says the fix is not to tune
+the existing loops but to adopt the technique.
+
+What BGM does that `chunk/build.rs` does not:
+
+1. **It never samples voxels per cell in the merge loop.** It builds, per axis, a row of 64-bit
+   *face visibility masks* with a handful of bitwise ops (`!(self_plane & !neighbour_plane)`),
+   then merges by taking the leftmost set bit and running `trailing_zeros`/`leading_zeros` over
+   whole words. Our `exposed_columns` already produces per-column bits - the merge loop is the
+   part that still resolves material per candidate cell.
+2. **Merging compares packed ids, never objects.** Light, type and width/height are packed into
+   one `u64` per quad (`(type << 32) | (h << 24) | (w << 18) | (z << 12) | (y << 6) | x`) and the
+   merge compares integers. Our `PackedQuad` is already 8 bytes and vertex-pulled, so this
+   output format matches ours almost exactly.
+3. **The masks are maintained, not recomputed.** `fast_mesh` is 4x faster than `mesh` because
+   the caller keeps the opaque/transparent masks up to date as blocks change. This also gives
+   free raycasting/collision data.
+4. **It merges 64 cells per instruction pair** because the chunk width equals the word width.
+   Our 16-wide rows use 16 bits of a `u64` - a quarter of the available parallelism is unused,
+   and it is the reason BGM's chunk-size choice (62 padded to 64) matters.
+
+**Vercidium / Sector's Edge** (`Vercidium/voxel-mesh-generation`, C#) takes the opposite
+trade: runs along X and Y instead of greedy quads, **0.43-0.53 ms per 32^3 chunk**, ~20% *more*
+triangles but **~390% faster** mesh generation. His blog documents 5.15 ms -> 0.48 ms per chunk
+through inlining, single-dimensional arrays, per-thread scratch reuse and avoiding allocations.
+
+**Videos.** I cannot watch video, so these are from their descriptions and write-ups, not from a
+frame-by-frame review: "Blazingly Fast Greedy Mesher - Voxel Engine Optimizations" reports ~40x
+from binary masks, cutting voxel samples per chunk from 1.1M to 39k; Vercidium's "I made
+Minecraft, but it's 10x faster" covers binary greedy meshing plus GPU culling, which this engine
+already does.
+
+**What this changes in the plan:** P2 is no longer "cache a few lookups in the existing mesher".
+It becomes "port the BGM merge into `crates/meshing`, keeping this engine's lighting, biome,
+leaf and liquid rules". P3 (merge ratio) is still worth doing, but it is dwarfed by P2.
+
+**LOD note.** Riverbed's LOD (select every n-th block, scale it up) hit a hard wall because 62
+is divisible only by 2 and 31, giving two badly spaced levels
+(`Inspirateur/riverbed` issue #70). Our 16^3 sections divide cleanly by 2 and 4, so the 1/2 and
+1/4 ladder asked for earlier has no divisibility problem - a real advantage of this engine's
+granularity.
+
+## 3b. Should the CPU work move into Bevy ECS?
+
+There is a well-documented case for doing it: a Bevy game (`mkappworks-dev/tesserae` PR #5)
+moved generation, light solving and meshing onto `AsyncComputeTaskPool` as per-chunk jobs over
+`Arc` snapshots, with a per-stage **in-flight cap** and a per-stage **landing cap** per tick. Its
+numbers: mesh 342 us, light 139 us, generation 98 us per chunk; main-thread streaming cost fell
+~35x, the worst tick 22-27 ms -> 0.7 ms, and the fill time 7.2 s -> 1.6 s. Spawning a job costs
+0.7 us against a 3.6 ns early-out, so the cap matters more than the spawn.
+
+The trap is documented too: Bevy's multithreaded executor runs every `Send` system on the same
+`ComputeTaskPool` (`bevy_ecs/src/schedule/executor/multi_threaded.rs`), so long blocking jobs
+that fill that pool stall whole frames - another project reported exactly that with a 4-thread
+pool monopolised by load work (`krazyjakee/etgold` issue #109). Bevy's own troubleshooting notes
+also warn that polling a finished `Task` twice panics.
+
+Our engine already has strictly more than the ECS pattern provides: a dedicated pool with two
+cores reserved for the frame, four priority lanes, aging past wait so light cannot starve mesh,
+per-key cancellation, and staged publication. Moving that onto `ComputeTaskPool` would give up
+the reservation and share the pool with ECS scheduling.
+
+**Recommendation:** keep the dedicated pool as the executor, and take the ECS-shaped parts of
+the pattern where they genuinely reduce risk:
+
+- one entity per sub-chunk with mesh/light/residency state as components, so invalidation is a
+  query over change detection instead of hand-maintained `BTreeSet`s and cursors (this is where
+  the 27-section fan-out and the residency cursor live today);
+- per-stage in-flight and landing caps, as in tesserae, expressed as resources;
+- keep the lane pool and its frame-core reservation for execution.
+
+Net: ECS for bookkeeping and scheduling *decisions*, not for the worker execution.
+
 ## 4. Plan
 
 Ordered by (impact on the reported symptoms) / (risk). Each phase is independently shippable.
@@ -191,9 +278,19 @@ Exit criterion: we can point at the phase that owns the 125 ms and the 150 ms.
 
 Expected: a block break goes from ~27 jobs to 1-4; the spike disappears rather than shrinking.
 
-### P2 — Make a mesh job cheap (F1)
+### P2 — Replace the mesher's inner loops with the binary technique (F1, section 3a)
 
-1. **Cache the per-cell planes once per section**: material id per (cell, face),
+0. **Port the BGM merge.** Restructure `chunk/build.rs` + `chunk/opaque.rs` into: maintained
+   per-section occupancy bitmask; per-axis 64-bit face masks from bit ops; merge with
+   `trailing_zeros` over whole words comparing packed material and light keys; emit the existing
+   8-byte `PackedQuad`. Keep the lighting, biome tint, seasonal leaf, oversize and liquid rules
+   as planes consulted by the merge rather than as per-cell calls inside it. Target: 10-30 us
+   per section, matching the published 65-100 us for 58x the volume. This is a new module
+   alongside the current mesher, selectable by a debug toggle, so it can be A/B measured on
+   device before the old path is deleted.
+1. **Maintain the masks incrementally** on block edits (BGM's `fast_mesh` is 4x `mesh` for
+   exactly this reason), which also gives raycast/collision data for free.
+2. **Cache the per-cell planes once per section**: material id per (cell, face),
    occlusion/`leaves.is_deep`, seasonal exposure. Computed in one pass, then read by both
    `exposed_columns` and `greedy_slice`. Removes the repeated `face_material` resolution the
    greedy loops do today.
