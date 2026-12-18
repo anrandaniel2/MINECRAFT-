@@ -60,6 +60,7 @@ fn tiles(count: usize) -> Vec<Arc<TileMesh>> {
                 revision: index as u64 + 1,
                 quads: vec![[index as u32, 64]; 1].into_boxed_slice(),
                 colours: vec![index as u8; TILE_CELLS * TILE_CELLS * 4].into_boxed_slice(),
+                materials: vec![0; TILE_CELLS * TILE_CELLS].into_boxed_slice(),
                 min_y: 0,
                 max_y: 64,
             })
@@ -391,6 +392,7 @@ fn growth_preserves_gpu_bytes_and_orders_replacement_writes_after_copies() {
         revision: first.revision + 100,
         quads: vec![[99, 88]; 3].into_boxed_slice(),
         colours: vec![77; first.colours.len()].into_boxed_slice(),
+        materials: vec![0; TILE_CELLS * TILE_CELLS].into_boxed_slice(),
         min_y: 0,
         max_y: 88,
     });
@@ -526,6 +528,7 @@ fn tile_with_quads(x: i32, quads: usize) -> Arc<TileMesh> {
         revision: 1,
         quads: vec![[0, 64]; quads].into_boxed_slice(),
         colours: vec![0; TILE_CELLS * TILE_CELLS * 4].into_boxed_slice(),
+        materials: vec![0; TILE_CELLS * TILE_CELLS].into_boxed_slice(),
         min_y: 0,
         max_y: 64,
     })

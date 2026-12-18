@@ -359,11 +359,29 @@ impl FrameBudget {
         let render = per_frame(self.samples[RENDER_FRAME].total, self.frames);
         let cpu = (main - wait).max(0.0).max(render);
         let gpu = self.gpu.map_or(0.0, |gpu| gpu.as_secs_f64() * 1_000.0);
+        let period = if self.frames == 0 {
+            0.0
+        } else {
+            self.interval.as_secs_f64() * 1_000.0 / self.frames as f64
+        };
         row.push_str("Limiter: ");
         if wait > 0.5 && wait >= cpu {
             write!(row, "waiting {wait:.2} ms/f (vsync or cap)")
         } else if gpu > 1.0 && gpu > cpu * 1.15 {
-            write!(row, "GPU {gpu:.2} ms/f over CPU {cpu:.2} ms/f")
+            // The GPU span runs from the frame's first to its last command, so it includes any
+            // bubble the graphics queue spent waiting for the next submission. A span longer
+            // than the CPU's work is therefore not proof the GPU is the limit: compare it with
+            // the frame interval. Only a GPU busy for most of the frame sets the pace; a short
+            // busy span inside a long frame is a starved GPU.
+            if period > 0.0 && gpu >= period * 0.85 {
+                write!(row, "GPU {gpu:.2} ms/f busy of {period:.2} ms")
+            } else {
+                write!(
+                    row,
+                    "GPU {gpu:.2} ms/f idle {:.2} waiting for submission",
+                    (period - gpu).max(0.0)
+                )
+            }
         } else if let Some(stage) = self
             .ranked
             .iter()

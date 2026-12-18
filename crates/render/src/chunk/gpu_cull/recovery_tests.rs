@@ -254,6 +254,7 @@ fn terrain_app(culling: bool, direct: bool, hardware: bool) -> Option<App> {
                 revision: index as u64 + 1,
                 quads: vec![[index as u32, 64]; 2].into_boxed_slice(),
                 colours: vec![
+                materials: vec![0; TILE_CELLS * TILE_CELLS].into_boxed_slice(),
                     index as u8;
                     far_terrain::config::TILE_CELLS * far_terrain::config::TILE_CELLS * 4
                 ]

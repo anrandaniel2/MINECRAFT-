@@ -159,6 +159,10 @@ pub struct TileMesh {
     pub quads: Box<[[u32; 2]]>,
     /// `TILE_CELLS²` RGBA texels: sRGB colour and water depth in alpha.
     pub colours: Box<[u8]>,
+    /// `TILE_CELLS²` block ids, the majority surface material of each cell, `NO_MATERIAL` where
+    /// the cell holds only mixed material. This is what lets a far fragment sample the block
+    /// atlas instead of the one averaged colour the cell carries.
+    pub materials: Box<[u16]>,
     pub min_y: i16,
     pub max_y: i16,
 }
@@ -194,6 +198,7 @@ impl TileMesh {
             coverage: TileCoverage::Partial(Box::new([])),
             quads: Box::new([]),
             colours: Box::new([]),
+            materials: Box::new([]),
             min_y: 0,
             max_y: 0,
         }
@@ -231,12 +236,14 @@ pub fn mesh_tile(grid: &TileGrid) -> TileMesh {
             [r, g, b, cell.water_depth.saturating_mul(8)]
         })
         .collect();
+    let materials = grid.cells.iter().map(|cell| cell.material).collect();
     TileMesh {
         key: grid.key,
         revision: NEXT_REVISION.fetch_add(1, Ordering::Relaxed),
         coverage: grid.coverage.clone(),
         quads: quads.into_boxed_slice(),
         colours,
+        materials,
         min_y: if min <= max { floor } else { 0 },
         max_y: if min <= max { max } else { 0 },
     }

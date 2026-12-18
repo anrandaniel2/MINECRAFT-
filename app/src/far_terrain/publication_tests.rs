@@ -312,6 +312,7 @@ fn enabling_far_terrain_reuses_full_and_empty_gpu_publications_across_toggle_cyc
                 revision: 1,
                 quads: vec![[1 << 14 | 1 << 21, 64]].into_boxed_slice(),
                 colours: vec![100; TILE_CELLS * TILE_CELLS * 4].into_boxed_slice(),
+                materials: vec![0; TILE_CELLS * TILE_CELLS].into_boxed_slice(),
                 min_y: 0,
                 max_y: 64,
             })
@@ -415,6 +416,7 @@ fn outgoing_draw_switch_is_atomic_through_delayed_and_budget_split_physical_remo
         revision: 1,
         quads: vec![[1 << 14 | 1 << 21, 64]].into_boxed_slice(),
         colours: vec![100; TILE_CELLS * TILE_CELLS * 4].into_boxed_slice(),
+        materials: vec![0; TILE_CELLS * TILE_CELLS].into_boxed_slice(),
         min_y: 0,
         max_y: 64,
     });
@@ -683,6 +685,7 @@ fn first_delivered_air_masks_cached_terrain_at_either_mesh_radius() {
                 revision: 1,
                 quads: vec![[1 << 14 | 1 << 21, 64]].into_boxed_slice(),
                 colours: vec![100; TILE_CELLS * TILE_CELLS * 4].into_boxed_slice(),
+                materials: vec![0; TILE_CELLS * TILE_CELLS].into_boxed_slice(),
                 min_y: 0,
                 max_y: 64,
             });
