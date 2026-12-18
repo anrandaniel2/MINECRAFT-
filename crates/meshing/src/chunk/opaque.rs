@@ -322,6 +322,24 @@ const fn neighbour_boundary_coordinate(face: Face, u: usize, v: usize) -> [usize
     }
 }
 
+/// The part of a cell's face lighting that a merged quad has to share: block and sky level, and
+/// whether the block emits, per corner. Nine bits a corner, packed so a whole face compares in
+/// one word.
+///
+/// Face shading and ambient occlusion stay out. Shading is constant across a plane, so it never
+/// blocked a merge, and AO varies with every neighbour that rises or falls — the exact thing a
+/// merged face is allowed to smooth over. A quad keeps the lighting of the cell it was claimed
+/// from, so its corners still carry a real AO pattern; the merge only stops insisting that every
+/// cell under it agree on one.
+fn merge_key(lighting: PackedQuadLighting) -> u64 {
+    let mut key = 0_u64;
+    for (corner, word) in lighting.samples().into_iter().enumerate() {
+        let levels = (word & 0x00ff) | (((word >> 11) & 1) << 8);
+        key |= u64::from(levels) << (corner * 9);
+    }
+    key
+}
+
 pub(crate) fn greedy_slice(
     resolver: &CubeMaterialResolver<'_, '_, '_>,
     materials: &[[u32; SIDE]; SIDE],
@@ -345,12 +363,18 @@ pub(crate) fn greedy_slice(
         let mut runs = 0_u64;
         let mut belows = 0_u64;
         for u in 0..SIDE {
-            let time = (materials[v][u], lighting_scratch[v * SIDE + u]);
-            if u + 1 < SIDE && (materials[v][u + 1], lighting_scratch[v * SIDE + u + 1]) == time {
+            // Ambient occlusion is deliberately absent from the key: `merge_key` compares the
+            // levels a merged face keeps, not the corner darkening. AO differs at every height
+            // step, so requiring it stopped each run at the first bump and left most faces at a
+            // handful of cells.
+            let time = (materials[v][u], merge_key(lighting_scratch[v * SIDE + u]));
+            if u + 1 < SIDE
+                && (materials[v][u + 1], merge_key(lighting_scratch[v * SIDE + u + 1])) == time
+            {
                 runs |= 1_u64 << u;
             }
             if v + 1 < SIDE
-                && (materials[v + 1][u], lighting_scratch[(v + 1) * SIDE + u]) == time
+                && (materials[v + 1][u], merge_key(lighting_scratch[(v + 1) * SIDE + u])) == time
             {
                 belows |= 1_u64 << u;
             }
