@@ -230,7 +230,7 @@ fn queue_world(
                                 format: if camera.hdr {
                                     render_scene::SCENE_HDR_FORMAT
                                 } else {
-                                    render_scene::SCENE_COLOR_FORMAT
+                                    render_scene::SCENE_COLOR_FORMAT.remove_srgb_suffix()
                                 },
                                 blend: None,
                                 write_mask,

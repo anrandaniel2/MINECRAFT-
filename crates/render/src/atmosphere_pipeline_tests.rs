@@ -59,7 +59,7 @@ fn atmosphere_pipeline_specializes_msaa_and_keeps_reversed_z_without_depth_write
                     if hdr {
                         render_scene::SCENE_HDR_FORMAT
                     } else {
-                        render_scene::SCENE_COLOR_FORMAT
+                        render_scene::SCENE_COLOR_FORMAT.remove_srgb_suffix()
                     }
                 );
             }
