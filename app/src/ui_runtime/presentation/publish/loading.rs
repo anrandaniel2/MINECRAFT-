@@ -21,10 +21,6 @@ pub(super) struct LoadingObservation {
     pub now: Duration,
 }
 
-#[expect(
-    clippy::print_stderr,
-    reason = "the CINNABAR_LOADING_MILESTONE marker line is emitted on stderr"
-)]
 /// How long a still-streaming spawn view may hold the entry before the player is let in anyway,
 /// so a server that never completes one cannot strand the loading screen.
 const SPAWN_VIEW_HOLD_MILLIS: u64 = 20_000;
@@ -46,6 +42,10 @@ fn holds_for_spawn_view(
         && cohort_target_complete == Some(false)
 }
 
+#[expect(
+    clippy::print_stderr,
+    reason = "the CINNABAR_LOADING_MILESTONE marker line is emitted on stderr"
+)]
 pub(super) fn prepare_loading(
     client_world: &mut ClientWorld,
     fatal_error: &mut Option<String>,

@@ -398,6 +398,7 @@ fn scaled_size(size: UVec2, scale: f32) -> UVec2 {
 }
 
 /// Defers requests alongside camera extraction, before render-world camera creation completes.
+#[allow(clippy::too_many_arguments)]
 fn extract_scale_requests(
     mut commands: Commands,
     scale: Res<RenderScaleOverride>,
@@ -788,7 +789,7 @@ mod tests {
         let dropped = controller
             .observe(Some(Duration::from_micros(19_000)), FRAME_BUDGET, FRAME)
             .expect("a GPU frame above the budget lowers the scale");
-        assert!(dropped < 0.8 && dropped >= MIN_DYNAMIC_SCALE, "{dropped}");
+        assert!((MIN_DYNAMIC_SCALE..0.8).contains(&dropped), "{dropped}");
         assert!(
             controller.probe.is_some(),
             "a drop waits for the frame interval to prove it helped"
