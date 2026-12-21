@@ -223,9 +223,10 @@ impl SceneTarget {
             .then_some(&self.encoded)
     }
 
-    /// The single-sample scene's full colour view while its copy is pending. Consuming it
-    /// resolves the scene without a transfer, so later consumers must not read the main
-    /// texture expecting the copy.
+    /// The single-sample scene's linear-reading view while its copy is pending: the sRGB view,
+    /// so a consumer decodes the encoded sample bytes exactly as the main texture would.
+    /// Consuming it resolves the scene without a transfer, so later consumers must not read
+    /// the main texture expecting the copy.
     pub(crate) fn take_pending_single_sample(&self) -> Option<&TextureView> {
         if self.pending.load(Ordering::Relaxed)
             && self.texture.sample_count() == 1
@@ -233,7 +234,7 @@ impl SceneTarget {
         {
             self.pending.store(false, Ordering::Relaxed);
             self.resolved.store(true, Ordering::Relaxed);
-            Some(&self.encoded)
+            Some(&self.linear)
         } else {
             None
         }
