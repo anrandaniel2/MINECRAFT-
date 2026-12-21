@@ -194,10 +194,10 @@ fn background_work_exports_a_counter_while_reclaim_stays_a_cpu_span() {
 fn render_frame_excludes_only_the_acquisition_wait() {
     let started = Instant::now();
     let now = started + Duration::from_millis(80);
-    let elapsed = render_frame_elapsed(started, now, Duration::from_millis(50));
+    let elapsed = spans::render_frame_elapsed(started, now, Duration::from_millis(50));
     assert_eq!(elapsed, Duration::from_millis(30));
     assert_eq!(
-        render_frame_elapsed(started, now, Duration::from_millis(90)),
+        spans::render_frame_elapsed(started, now, Duration::from_millis(90)),
         Duration::ZERO
     );
 }

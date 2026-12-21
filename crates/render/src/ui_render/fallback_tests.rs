@@ -19,6 +19,7 @@ fn native_views_do_not_compile_upscale_pipelines_during_loading() {
         upscale.stages(
             world.resource::<PipelineCache>(),
             render_scene::SCENE_COLOR_FORMAT,
+            crate::render_scale::RenderScaleUpscale::Fsr,
         )
     });
     assert!(

@@ -29,6 +29,8 @@ pub(crate) struct NativeUiTarget {
     output_format: TextureFormat,
     sampler: Sampler,
     seed_pipelines: UpscalePipelines,
+    /// Reconstruction selected when the pipelines were specialized; a change rebuilds the target.
+    filter: crate::render_scale::RenderScaleUpscale,
     present_pipeline: CachedRenderPipelineId,
     seed_bindings: Mutex<Vec<(TextureViewId, u32, BindGroup)>>,
     present_bindings: [BindGroup; 2],
@@ -89,6 +91,7 @@ impl NativeUiTarget {
                 ..default()
             }),
             seed_pipelines: pipelines.0,
+            filter: crate::render_scale::RenderScaleUpscale::default(),
             present_pipeline: pipelines.1,
             seed_bindings: Mutex::new(Vec::with_capacity(3)),
             present_bindings,
@@ -412,9 +415,9 @@ pub(crate) fn prepare_native_ui_targets(
             }
             continue;
         };
-        if let Some(previous) =
-            previous.filter(|previous| previous.matches(&device, target, extent))
-        {
+        if let Some(previous) = previous.filter(|previous| {
+            previous.matches(&device, target, extent) && previous.filter == filter
+        }) {
             previous.begin_frame(
                 &cache,
                 sharpen.as_ref().is_some_and(|filter| filter.0.is_some()),
@@ -434,7 +437,7 @@ pub(crate) fn prepare_native_ui_targets(
             continue;
         };
         let scene_format = target.main_texture_format();
-        let seeds = upscale.stages(&cache, scene_format);
+        let seeds = upscale.stages(&cache, scene_format, filter);
         let present = pipelines.specialize(
             &cache,
             blit,
@@ -451,7 +454,7 @@ pub(crate) fn prepare_native_ui_targets(
             scene_format,
             output_format,
         );
-        if let Some(native) = failed.attempt(entity, request, || {
+        if let Some(mut native) = failed.attempt(entity, request, || {
             NativeUiTarget::new(
                 &device,
                 extent,
@@ -461,6 +464,7 @@ pub(crate) fn prepare_native_ui_targets(
                 &cache,
             )
         }) {
+            native.filter = filter;
             native.begin_frame(
                 &cache,
                 sharpen.as_ref().is_some_and(|filter| filter.0.is_some()),

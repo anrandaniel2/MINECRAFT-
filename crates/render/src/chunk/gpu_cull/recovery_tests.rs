@@ -258,7 +258,11 @@ fn terrain_app(culling: bool, direct: bool, hardware: bool) -> Option<App> {
                     far_terrain::config::TILE_CELLS * far_terrain::config::TILE_CELLS * 4
                 ]
                 .into_boxed_slice(),
-                materials: vec![0; TILE_CELLS * TILE_CELLS].into_boxed_slice(),
+                materials: vec![
+                    0;
+                    far_terrain::config::TILE_CELLS * far_terrain::config::TILE_CELLS
+                ]
+                .into_boxed_slice(),
                 min_y: 0,
                 max_y: 64,
             })

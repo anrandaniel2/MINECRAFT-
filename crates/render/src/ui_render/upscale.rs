@@ -233,20 +233,30 @@ impl UpscalePipeline {
             .expect("valid world upscale specialization")
     }
 
-    /// Queues every stage once for a scene format, only when a scaled view first needs it.
+    /// Queues the stages a scene format may use, only when a scaled view first needs it.
+    /// Bilinear reconstruction skips the FSR stages so their shaders never compile for it.
     pub(super) fn stages(
         &mut self,
         cache: &PipelineCache,
         format: TextureFormat,
+        filter: crate::render_scale::RenderScaleUpscale,
     ) -> UpscalePipelines {
+        let bilinear = self.specialize(
+            cache,
+            UpscaleKey {
+                format,
+                pass: UpscalePass::Bilinear,
+            },
+        );
+        if filter == crate::render_scale::RenderScaleUpscale::Bilinear {
+            return UpscalePipelines {
+                bilinear,
+                easu: bilinear,
+                rcas: bilinear,
+            };
+        }
         UpscalePipelines {
-            bilinear: self.specialize(
-                cache,
-                UpscaleKey {
-                    format,
-                    pass: UpscalePass::Bilinear,
-                },
-            ),
+            bilinear,
             easu: self.specialize(
                 cache,
                 UpscaleKey {

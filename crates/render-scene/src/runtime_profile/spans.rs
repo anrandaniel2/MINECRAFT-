@@ -11,13 +11,13 @@ use super::{RuntimeStage, RuntimeStageProfileState, RuntimeStageProfiler};
 /// Open spans timed across several systems, indexed by [`RuntimeStage`].
 #[derive(Resource, Debug)]
 pub struct RuntimeStageSpans {
-    open: [Option<(Instant, u64)>; RuntimeStage::ALL.len()],
+    pub(super) open: [Option<(Instant, u64)>; RuntimeStage::ALL.len()],
     /// Each stage's most recently closed span.
-    last: [Duration; RuntimeStage::ALL.len()],
-    cpu_open: [Option<ThreadCpuStart>; RuntimeStage::ALL.len()],
-    cpu_last: [Option<(std::thread::ThreadId, Duration)>; RuntimeStage::ALL.len()],
+    pub(super) last: [Duration; RuntimeStage::ALL.len()],
+    pub(super) cpu_open: [Option<ThreadCpuStart>; RuntimeStage::ALL.len()],
+    pub(super) cpu_last: [Option<(std::thread::ThreadId, Duration)>; RuntimeStage::ALL.len()],
     #[cfg(any(test, feature = "alloc-stats"))]
-    allocations: [Option<test_alloc::Allocations>; RuntimeStage::ALL.len()],
+    pub(super) allocations: [Option<test_alloc::Allocations>; RuntimeStage::ALL.len()],
 }
 
 #[cfg(any(test, feature = "publication-test-support"))]
@@ -172,6 +172,6 @@ impl Drop for RuntimeStageTimer<'_> {
 }
 
 /// Time from `started` to `now`, less the acquisition wait measured inside it.
-fn render_frame_elapsed(started: Instant, now: Instant, wait: Duration) -> Duration {
+pub(super) fn render_frame_elapsed(started: Instant, now: Instant, wait: Duration) -> Duration {
     now.saturating_duration_since(started).saturating_sub(wait)
 }
