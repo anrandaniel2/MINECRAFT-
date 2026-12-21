@@ -313,6 +313,9 @@ mod tests {
         }
         let mean = |values: &[f32]| values.iter().sum::<f32>() / values.len() as f32;
         let (even, odd) = (mean(&even), mean(&odd));
-        assert!((even - odd).abs() < 0.5 * (even + odd) / 2.0, "{even} vs {odd}");
+        assert!(
+            (even - odd).abs() < 0.5 * (even + odd) / 2.0,
+            "{even} vs {odd}"
+        );
     }
 }

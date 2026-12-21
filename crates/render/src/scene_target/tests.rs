@@ -87,6 +87,7 @@ fn shared_colour_retains_samples_until_one_discarding_resolve() {
                 TextureUsages::RENDER_ATTACHMENT
                     | TextureUsages::COPY_SRC
                     | TextureUsages::COPY_DST
+                    | TextureUsages::TEXTURE_BINDING
             );
         }
         assert!(scene.matches(size(), format, samples));

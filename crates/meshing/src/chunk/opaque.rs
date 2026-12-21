@@ -369,12 +369,18 @@ pub(crate) fn greedy_slice(
             // handful of cells.
             let time = (materials[v][u], merge_key(lighting_scratch[v * SIDE + u]));
             if u + 1 < SIDE
-                && (materials[v][u + 1], merge_key(lighting_scratch[v * SIDE + u + 1])) == time
+                && (
+                    materials[v][u + 1],
+                    merge_key(lighting_scratch[v * SIDE + u + 1]),
+                ) == time
             {
                 runs |= 1_u64 << u;
             }
             if v + 1 < SIDE
-                && (materials[v + 1][u], merge_key(lighting_scratch[(v + 1) * SIDE + u])) == time
+                && (
+                    materials[v + 1][u],
+                    merge_key(lighting_scratch[(v + 1) * SIDE + u]),
+                ) == time
             {
                 belows |= 1_u64 << u;
             }

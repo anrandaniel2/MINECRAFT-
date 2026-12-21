@@ -323,7 +323,7 @@ impl FarTiles {
         true
     }
 
-/// Installs a current build while retaining any visible coverage its evidence would lose.
+    /// Installs a current build while retaining any visible coverage its evidence would lose.
     fn accept_mesh(&mut self, built: Built) {
         let Some(tile) = self.selected.get_mut(&built.key) else {
             return;

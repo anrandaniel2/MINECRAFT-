@@ -21,6 +21,7 @@ mod focus;
 pub(crate) mod freeform_pick;
 mod presentation;
 mod render_scale;
+pub(crate) use render_scale::DynamicRenderScale;
 
 /// Spawns and drives one [`Camera3d`] fly camera.
 pub struct FlyCameraPlugin {

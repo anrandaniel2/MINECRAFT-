@@ -212,7 +212,11 @@ mod tests {
     #[test]
     fn a_streaming_spawn_view_holds_the_entry_until_it_expires() {
         assert!(holds_for_spawn_view(Some(false), Some(0), false));
-        assert!(!holds_for_spawn_view(Some(false), Some(SPAWN_VIEW_HOLD_MILLIS), false));
+        assert!(!holds_for_spawn_view(
+            Some(false),
+            Some(SPAWN_VIEW_HOLD_MILLIS),
+            false
+        ));
         assert!(!holds_for_spawn_view(Some(true), Some(0), false));
         assert!(
             !holds_for_spawn_view(Some(false), Some(1_500), true),

@@ -233,7 +233,11 @@ impl FrameBudget {
                     share(sample.total, self.interval),
                 )?;
                 if sample.thread_cpu_count != 0 {
-                    write!(row, " cpu {:>5.2}", per_frame(sample.thread_cpu_total, self.frames))?;
+                    write!(
+                        row,
+                        " cpu {:>5.2}",
+                        per_frame(sample.thread_cpu_total, self.frames)
+                    )?;
                 }
                 Ok(())
             });

@@ -103,12 +103,14 @@ fn native_celestial_size_basis_rain_alpha_and_star_colour_on_the_gpu() {
     if column == 0u {
         let direction = vec3(0.6, 0.8, 0.0);
         let ray = normalize(direction + vec3(0.0, 0.0, 0.250069669 * 0.5));
-        return vec4(celestial_uv(ray, direction, SUN_HALF_EXTENT), 1.0);
+        let image_down = normalize(vec3(direction.y, -direction.x, 0.0));
+        return vec4(celestial_uv(ray, direction, image_down, SUN_HALF_EXTENT), 1.0);
     }
     if column == 1u {
         let direction = vec3(-0.6, 0.8, 0.0);
         let ray = normalize(direction + vec3(0.0, 0.0, 0.166660890 * 0.5));
-        return vec4(celestial_uv(ray, direction, MOON_HALF_EXTENT), 1.0);
+        let image_down = normalize(vec3(direction.y, -direction.x, 0.0));
+        return vec4(celestial_uv(ray, direction, image_down, MOON_HALF_EXTENT), 1.0);
     }
     if column == 2u {
         return vec4(vec3(celestial_weather_alpha()), 1.0);

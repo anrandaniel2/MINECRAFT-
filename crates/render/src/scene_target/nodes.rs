@@ -201,7 +201,9 @@ pub(crate) fn scene_finish(
 /// resolve: tonemapping and bloom only run for HDR cameras, and FXAA when enabled. Shader packs,
 /// Enhanced rendering and render scale keep it too.
 pub(super) fn resolves_lazily(world: &World, view: Entity) -> bool {
-    world.contains_resource::<super::resolve_lut::ResolveLut>()
+    // A single-sample scene needs no resolve table: the UI composite can read it as is.
+    let samples = world.get::<Msaa>(view).map_or(1, Msaa::samples);
+    (samples == 1 || samples == 2 && world.contains_resource::<super::resolve_lut::ResolveLut>())
         && world.contains_resource::<crate::ui_render::composite::output::UiPresentInstalled>()
         && world
             .get::<ExtractedCamera>(view)

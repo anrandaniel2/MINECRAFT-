@@ -285,6 +285,7 @@ struct DebugContext<'w, 's> {
     ui_stats: Option<Res<'w, UiRenderStatsResource>>,
     camera_settings: Option<Res<'w, CameraSettingsAuthority>>,
     display: Option<Res<'w, crate::present_mode::DisplayRefresh>>,
+    dynamic_scale: Option<Res<'w, crate::camera::DynamicRenderScale>>,
     profiler: Option<Res<'w, RuntimeStageProfiler>>,
     pacing: Option<Res<'w, render::FramePacing>>,
     focus: Option<Res<'w, client_state::CursorFocus>>,
@@ -337,12 +338,12 @@ fn publish_debug_overlay(
     // Aggregate sampling costs a clock read and one short lock per stage, so it runs only
     // while the CPU frame budget is on screen.
     let wants_budget = state.visible && state.frame_budget.is_shown();
-    state.frame_budget.request_sampling(
-        context.profiler.as_deref(),
-        wants_budget,
-        time.elapsed(),
-    );
-    state.frame_budget.set_pacing(context.pacing.as_deref().copied());
+    state
+        .frame_budget
+        .request_sampling(context.profiler.as_deref(), wants_budget, time.elapsed());
+    state
+        .frame_budget
+        .set_pacing(context.pacing.as_deref().copied());
 
     update_debug_visuals(
         state.show_chunk_borders,

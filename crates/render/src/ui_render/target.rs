@@ -96,9 +96,16 @@ impl NativeUiTarget {
     }
 
     /// Keeps only this frame's native scene and presentation observations.
-    fn begin_frame(&self, cache: &PipelineCache, sharpen: bool) {
+    fn begin_frame(
+        &self,
+        cache: &PipelineCache,
+        sharpen: bool,
+        filter: crate::render_scale::RenderScaleUpscale,
+    ) {
         self.available.store(
-            self.seed_pipelines.ready_pass(cache, sharpen).is_some()
+            self.seed_pipelines
+                .ready_pass(cache, sharpen, filter)
+                .is_some()
                 && cache.get_render_pipeline(self.present_pipeline).is_some(),
             Ordering::Relaxed,
         );
@@ -169,7 +176,14 @@ impl NativeUiTarget {
         let sharpness = world
             .get_resource::<crate::render_scale::RenderScaleSharpen>()
             .and_then(|filter| filter.0);
-        let Some(pass) = self.seed_pipelines.ready_pass(cache, sharpness.is_some()) else {
+        let filter = world
+            .get_resource::<crate::render_scale::RenderScaleUpscale>()
+            .copied()
+            .unwrap_or_default();
+        let Some(pass) = self
+            .seed_pipelines
+            .ready_pass(cache, sharpness.is_some(), filter)
+        else {
             return false;
         };
         let sharpen = pass == UpscalePass::Easu && sharpness.is_some();
@@ -356,6 +370,7 @@ pub(crate) fn prepare_native_ui_targets(
     mut upscale: Option<ResMut<UpscalePipeline>>,
     mut failed: Local<FailedRequests<NativeUiRequest>>,
     sharpen: Option<Res<crate::render_scale::RenderScaleSharpen>>,
+    filter: Option<Res<crate::render_scale::RenderScaleUpscale>>,
     views: Query<(
         Entity,
         &ViewTarget,
@@ -372,6 +387,7 @@ pub(crate) fn prepare_native_ui_targets(
     for entity in &removed {
         commands.entity(entity).remove::<NativeUiTarget>();
     }
+    let filter = filter.as_deref().copied().unwrap_or_default();
     for (entity, target, scaled, previous) in &views {
         let extent = scaled.map(|output| output.0.to_array());
         let admitted = extent.filter(|extent| {
@@ -402,6 +418,7 @@ pub(crate) fn prepare_native_ui_targets(
             previous.begin_frame(
                 &cache,
                 sharpen.as_ref().is_some_and(|filter| filter.0.is_some()),
+                filter,
             );
             continue;
         }
@@ -447,6 +464,7 @@ pub(crate) fn prepare_native_ui_targets(
             native.begin_frame(
                 &cache,
                 sharpen.as_ref().is_some_and(|filter| filter.0.is_some()),
+                filter,
             );
             commands.entity(entity).insert(native);
         } else if previous.is_some() {

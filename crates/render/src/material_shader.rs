@@ -25,34 +25,57 @@ const TEXTURE_GRID_SHIFT: u32 = TEXTURE_HEIGHT_SHIFT + TEXTURE_SIZE_BITS;
 const TEXTURE_SIZE_EXPONENT_MASK: u32 = (1 << TEXTURE_SIZE_BITS) - 1;
 const _: () = assert!(assets::MAX_TILE_SIZE.ilog2() < TEXTURE_SIZE_EXPONENT_MASK);
 
-/// Encodes admitted power-of-two dimensions above the shared page and layer fields.
+/// Encodes each axis's source-to-page shift, `log2(page) - log2(source)`, above the shared
+/// page and layer fields. Shaders turn the shift into a mip gradient scale of `2^-shift`, so
+/// no fragment reads texture dimensions and a padded overlay layer keeps its source density.
 pub(crate) fn gpu_texture_ref(
     reference: assets::TextureRef,
     dimensions: [u32; 2],
     page_size: u32,
 ) -> u32 {
-    if dimensions == [page_size; 2] {
-        reference.raw()
-    } else {
-        debug_assert!(
-            dimensions
-                .iter()
-                .all(|size| size.is_power_of_two() && *size <= assets::MAX_TILE_SIZE)
-        );
-        reference.raw()
-            | ((dimensions[0].ilog2() + 1) << TEXTURE_WIDTH_SHIFT)
-            | ((dimensions[1].ilog2() + 1) << TEXTURE_HEIGHT_SHIFT)
-    }
+    debug_assert!(
+        dimensions
+            .iter()
+            .all(|size| size.is_power_of_two() && *size <= assets::MAX_TILE_SIZE)
+    );
+    encode_page_shift(
+        reference,
+        dimensions.map(|size| size.max(1).ilog2()),
+        page_size,
+    )
 }
 
-/// Adds the terrain entry's UV-grid exponent without changing dimensions, page or layer.
+/// Adds the terrain entry's UV-grid exponent while the shift counts the source before the grid.
 pub(crate) fn gpu_grid_texture_ref(
     reference: assets::TextureRef,
     dimensions: [u32; 2],
     page_size: u32,
     grid: u8,
 ) -> u32 {
-    gpu_texture_ref(reference, dimensions, page_size) | (u32::from(grid) << TEXTURE_GRID_SHIFT)
+    debug_assert!(
+        dimensions
+            .iter()
+            .all(|size| size.is_power_of_two() && *size <= assets::MAX_TILE_SIZE)
+    );
+    let sources = dimensions.map(|size| size.max(1).ilog2().saturating_sub(u32::from(grid)));
+    encode_page_shift(reference, sources, page_size) | (u32::from(grid) << TEXTURE_GRID_SHIFT)
+}
+
+/// Writes `log2(page) - log2(source)` per axis, zero when the source fills the page.
+fn encode_page_shift(
+    reference: assets::TextureRef,
+    source_exponents: [u32; 2],
+    page_size: u32,
+) -> u32 {
+    let page_exponent = page_size.max(1).ilog2();
+    let shift = |exponent: u32| {
+        page_exponent
+            .saturating_sub(exponent)
+            .min(TEXTURE_SIZE_EXPONENT_MASK)
+    };
+    reference.raw()
+        | (shift(source_exponents[0]) << TEXTURE_WIDTH_SHIFT)
+        | (shift(source_exponents[1]) << TEXTURE_HEIGHT_SHIFT)
 }
 
 /// Resolves the generated biome tint module's table binding, shared by every chunk shader.

@@ -51,9 +51,16 @@ pub(super) struct UpscalePipelines {
 }
 
 impl UpscalePipelines {
-    /// Uses bilinear until every requested FSR stage is ready, even after a compile failure.
-    pub(super) fn ready_pass(self, cache: &PipelineCache, sharpen: bool) -> Option<UpscalePass> {
-        if cache.get_render_pipeline(self.easu).is_some()
+    /// Uses bilinear until every requested FSR stage is ready, even after a compile failure,
+    /// and whenever the caller selects the cheap reconstruction instead of FSR.
+    pub(super) fn ready_pass(
+        self,
+        cache: &PipelineCache,
+        sharpen: bool,
+        filter: crate::render_scale::RenderScaleUpscale,
+    ) -> Option<UpscalePass> {
+        if filter == crate::render_scale::RenderScaleUpscale::Fsr
+            && cache.get_render_pipeline(self.easu).is_some()
             && (!sharpen || cache.get_render_pipeline(self.rcas).is_some())
         {
             Some(UpscalePass::Easu)

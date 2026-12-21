@@ -158,8 +158,7 @@ impl DebugContext<'_, '_> {
         ));
         lines.right.push(format_args!(
             "Remesh marks: {} ({} from removals)",
-            stats.mesh_invalidations,
-            stats.mesh_invalidations_from_removal
+            stats.mesh_invalidations, stats.mesh_invalidations_from_removal
         ));
         lines.right.push(format_args!(
             "Peak light {:.2} ms / remesh {:.2} ms",
@@ -286,7 +285,11 @@ impl DebugContext<'_, '_> {
                     Ok(())
                 }
             });
-            if let Some(refresh) = self.display.as_deref().and_then(|display| display.0.refresh) {
+            if let Some(refresh) = self
+                .display
+                .as_deref()
+                .and_then(|display| display.0.refresh)
+            {
                 let hertz = f64::from(refresh.millihertz()) / 1_000.0;
                 if hertz > 0.0 {
                     // The display interval is the frame budget a vsynced client has to fit.
@@ -295,6 +298,19 @@ impl DebugContext<'_, '_> {
                         1_000.0 / hertz
                     ));
                 }
+            }
+            if let Some(scale) = self
+                .dynamic_scale
+                .as_deref()
+                .map(|scale| scale.0)
+                .filter(|scale| *scale < 1.0)
+            {
+                right.push(format_args!(
+                    "Adaptive resolution: {:.0}% ({}x{})",
+                    scale * 100.0,
+                    (window.physical_width() as f32 * scale).round() as u32,
+                    (window.physical_height() as f32 * scale).round() as u32
+                ));
             }
             right.push(format_args!(
                 "Window: {} | mouse: {}",

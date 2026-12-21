@@ -42,14 +42,14 @@ pub(crate) use control_apply::{MovePlayerRotation, apply_committed_aim, apply_co
 use std::sync::Arc;
 
 use assets::{RuntimeAssets, RuntimeEntityAssets};
+#[cfg(feature = "acceptance")]
+use bevy::prelude::Vec3;
 use bevy::{
     ecs::system::SystemParam,
     log::info,
     prelude::{Local, MessageWriter, Res, ResMut, Resource, Time},
     time::Real,
 };
-#[cfg(feature = "acceptance")]
-use bevy::prelude::Vec3;
 use chunk_pipeline::{CohortProgress, ViewCohortStatus, WorldStream, WorldStreamPoll};
 use client_world::CommittedControlEvent;
 

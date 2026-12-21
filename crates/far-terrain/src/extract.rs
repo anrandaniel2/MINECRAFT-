@@ -261,7 +261,15 @@ impl SurfaceScan {
                         };
                         None
                     }
-                    (Scan::Water { top, rgb, depth, material }, Class::Water(_)) => {
+                    (
+                        Scan::Water {
+                            top,
+                            rgb,
+                            depth,
+                            material,
+                        },
+                        Class::Water(_),
+                    ) => {
                         if depth >= MAX_WATER_SCAN_DEPTH {
                             Some(open_water(top, rgb, depth, material))
                         } else {
@@ -274,7 +282,12 @@ impl SurfaceScan {
                             None
                         }
                     }
-                    (Scan::Water { top, rgb, depth, .. }, Class::Solid(material)) => {
+                    (
+                        Scan::Water {
+                            top, rgb, depth, ..
+                        },
+                        Class::Solid(material),
+                    ) => {
                         let floor = solid_rgb(context, material, tints());
                         let opacity = water_opacity(depth);
                         Some(SurfaceCell {
@@ -342,7 +355,6 @@ fn material_id(material: Option<u32>) -> u16 {
         .and_then(|material| u16::try_from(material).ok())
         .unwrap_or(SurfaceCell::NO_MATERIAL)
 }
-
 
 /// Share of the water colour over the floor after `depth` blocks.
 fn water_opacity(depth: u8) -> f32 {

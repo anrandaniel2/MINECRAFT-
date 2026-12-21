@@ -1,6 +1,4 @@
-use super::frame_budget::{
-    FrameBudget, MAX_ROWS, ROW_CHOICES, per_frame, sampled_window, share,
-};
+use super::frame_budget::{FrameBudget, MAX_ROWS, ROW_CHOICES, per_frame, sampled_window, share};
 use super::lines::Column;
 use render::FramePacing;
 use render_model::FrameRate;
@@ -114,7 +112,11 @@ fn the_first_interval_covers_only_the_measured_window() {
         Some(Duration::from_secs(1))
     );
     assert_eq!(
-        sampled_window(Duration::from_secs(300), Duration::from_millis(100_500), since),
+        sampled_window(
+            Duration::from_secs(300),
+            Duration::from_millis(100_500),
+            since
+        ),
         None
     );
 }
@@ -172,7 +174,10 @@ fn a_display_wait_is_named_instead_of_the_cpu_work() {
     ));
     let limiter = rows(&budget);
     let limiter = row_with(&limiter, "Limiter: ");
-    assert!(limiter.contains("GPU 40.00 ms/f over CPU 2.00 ms/f"), "{limiter}");
+    assert!(
+        limiter.contains("GPU 40.00 ms/f over CPU 2.00 ms/f"),
+        "{limiter}"
+    );
 }
 
 /// The cycle row splits the interval's average frame into its measured spans and the rest.
@@ -313,7 +318,10 @@ fn sampling_follows_the_frame_budget_rows() {
 /// A hidden section draws nothing; a profiler-less one names why it cannot draw.
 #[test]
 fn a_hidden_section_draws_no_rows() {
-    assert_eq!(rows(&FrameBudget::default()), ["Frame CPU: profiler unavailable"]);
+    assert_eq!(
+        rows(&FrameBudget::default()),
+        ["Frame CPU: profiler unavailable"]
+    );
     let mut budget = enabled_budget();
     budget.rank(&profile(
         Duration::from_secs(1),

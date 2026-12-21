@@ -461,10 +461,7 @@ impl WorldStream {
         for dependent in dependents {
             self.mark_dirty_exact(dependent, now);
         }
-        self.stats.mesh_invalidations = self
-            .stats
-            .mesh_invalidations
-            .saturating_add(marked as u64);
+        self.stats.mesh_invalidations = self.stats.mesh_invalidations.saturating_add(marked as u64);
         marked
     }
     pub(super) fn mark_forced_dirty_exact(&mut self, key: SubChunkKey, now: Instant) -> u64 {

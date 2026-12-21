@@ -84,6 +84,10 @@ fn gpu_cull_passes_feed_stage_profiles() {
     let profiler = RuntimeStageProfiler::for_gameplay(true, None);
     profiler.record_gpu_frame(&frame);
     assert_eq!(profiler.latest_pass_frame(), Some(frame));
+    assert_eq!(
+        profiler.latest_gpu_frame_time(),
+        Some(Duration::from_nanos(680))
+    );
     let snapshot = profiler.take_snapshot_if_due(Duration::ZERO).unwrap();
     for (index, stage) in stages.into_iter().enumerate() {
         let duration = Duration::from_nanos(20 * (index as u64 + 1));
@@ -110,6 +114,10 @@ fn gpu_frames_feed_aggregates_and_the_latest_snapshot() {
     let whole = crate::gpu_times::decode_spans([(RuntimeStage::GpuFrame, 10, 50)], 1.0, true);
     profiler.record_gpu_frame(&whole);
     assert_eq!(profiler.latest_pass_frame(), Some(frame));
+    assert_eq!(
+        profiler.latest_gpu_frame_time(),
+        Some(Duration::from_nanos(40))
+    );
     let latency = crate::GpuFrameTimes::completion_latency(Duration::from_millis(100));
     profiler.record_gpu_frame(&latency);
     assert_eq!(profiler.latest_pass_frame(), Some(frame));

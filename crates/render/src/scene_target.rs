@@ -41,7 +41,7 @@ pub(crate) struct SceneTarget {
 }
 
 impl SceneTarget {
-    /// Allocates only renderable samples; the single-sample path permits its final raw transfer.
+    /// Allocates only renderable samples; single-sample scenes may be copied or sampled directly.
     /// `None` when the device is out of memory.
     fn new(
         device: &RenderDevice,
@@ -66,7 +66,12 @@ impl SceneTarget {
                     format: encoded_format,
                     usage: TextureUsages::RENDER_ATTACHMENT
                         | match samples {
-                            1 => TextureUsages::COPY_SRC | TextureUsages::COPY_DST,
+                            // The UI composite may also read the single-sample scene directly.
+                            1 => {
+                                TextureUsages::COPY_SRC
+                                    | TextureUsages::COPY_DST
+                                    | TextureUsages::TEXTURE_BINDING
+                            }
                             // The UI composite may resolve two samples through `resolve_lut`.
                             2 => TextureUsages::TEXTURE_BINDING,
                             _ => TextureUsages::empty(),
@@ -195,7 +200,8 @@ impl SceneTarget {
 
     /// Ends the scene passes, leaving the final resolve pending when `lazy` and the samples are
     /// still unresolved: every consumer of the resolved scene then calls
-    /// [`Self::ensure_resolved`] first, and the UI composite may resolve the samples itself.
+    /// [`Self::ensure_resolved`] first, and the UI composite may resolve the samples itself or,
+    /// for a single sample, read the scene directly instead of copying it.
     pub(crate) fn finish_lazily(
         &self,
         context: &mut RenderContext,
@@ -203,7 +209,8 @@ impl SceneTarget {
         target: &ViewTarget,
         lazy: bool,
     ) {
-        if lazy && !self.resolved.load(Ordering::Relaxed) && self.texture.sample_count() == 2 {
+        let samples = self.texture.sample_count();
+        if lazy && !self.resolved.load(Ordering::Relaxed) && (samples == 1 || samples == 2) {
             self.pending.store(true, Ordering::Relaxed);
             return;
         }
@@ -212,9 +219,24 @@ impl SceneTarget {
 
     /// The two-sample scene's encoded view while its final resolve is still pending.
     pub(crate) fn pending_samples(&self) -> Option<&TextureView> {
-        self.pending
-            .load(Ordering::Relaxed)
+        (self.pending.load(Ordering::Relaxed) && self.texture.sample_count() == 2)
             .then_some(&self.encoded)
+    }
+
+    /// The single-sample scene's full colour view while its copy is pending. Consuming it
+    /// resolves the scene without a transfer, so later consumers must not read the main
+    /// texture expecting the copy.
+    pub(crate) fn take_pending_single_sample(&self) -> Option<&TextureView> {
+        if self.pending.load(Ordering::Relaxed)
+            && self.texture.sample_count() == 1
+            && !self.resolved.load(Ordering::Relaxed)
+        {
+            self.pending.store(false, Ordering::Relaxed);
+            self.resolved.store(true, Ordering::Relaxed);
+            Some(&self.encoded)
+        } else {
+            None
+        }
     }
 
     /// Resolves a pending final resolve now, before a consumer reads or writes the view's main

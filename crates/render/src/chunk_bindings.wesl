@@ -16,6 +16,9 @@ struct AtmosphereUniform {
     fog_color_start: vec4<f32>, fog_end_time: vec4<f32>,
     sunrise_band: vec4<f32>, sky_extra: vec4<f32>,
     liquid_distance: vec4<f32>,
+    // The CPU derives the encoded fog colour once per frame; the chunk program
+    // reads the same field, so the shared buffer already carries it.
+    fog_gamma: vec4<f32>,
 }
 // LIQUID_GEOMETRY_CONSTANTS
 

@@ -79,6 +79,7 @@ pub(crate) fn ui_present(
                             let fused = world.resource::<super::fused::FusedComposite>();
                             Some((fused, samples, table, fused.pipeline(cache, format)?))
                         });
+                    let pending_scene = scene.and_then(|scene| scene.take_pending_single_sample());
                     let mut pass = if let Some((fused, samples, table, pipeline)) = fused {
                         fused.encode(
                             &mut context,
@@ -87,6 +88,22 @@ pub(crate) fn ui_present(
                             (layer, samples, &table.view),
                             attachment,
                             pipeline,
+                        )
+                    } else if let Some(pending) = pending_scene {
+                        // A single-sample scene is already resolved: composite reads it
+                        // straight into the output instead of copying it to the main texture.
+                        encode_composite(
+                            &mut context,
+                            world,
+                            CompositeSources {
+                                layer,
+                                scene: pending,
+                                target,
+                            },
+                            attachment,
+                            scissor,
+                            pipeline,
+                            &layout,
                         )
                     } else {
                         crate::scene_target::ensure_resolved(world, entity, &mut context);

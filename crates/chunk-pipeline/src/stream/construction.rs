@@ -342,8 +342,7 @@ impl WorldStream {
                 || (footprint.heavy
                     && (self.order.heavy_capacity() == 0
                         || (creates_request(event)
-                            && self.requests.queue.len()
-                                >= outbound_request_capacity()))))
+                            && self.requests.queue.len() >= outbound_request_capacity()))))
     }
 
     /// Prepares deferred terrain in wire order while decode and request capacity allow.

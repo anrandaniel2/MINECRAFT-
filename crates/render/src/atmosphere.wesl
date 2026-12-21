@@ -81,17 +81,51 @@ struct VertexOutput {
     @location(1) @interpolate(flat) zenith_gamma: vec3<f32>,
     @location(2) @interpolate(flat) horizon_gamma: vec3<f32>,
     @location(3) @interpolate(flat) fog_gamma: vec3<f32>,
+    // The affine un-normalized ray; see `view_ray_unnormalized`. Star vertices leave it
+    // zero because no star fragment reads it.
+    @location(4) ray: vec3<f32>,
+    // Celestial bases and factors the fragment stage would otherwise re-derive per
+    // pixel, although they only change once per frame.
+    @location(5) @interpolate(flat) sun_direction: vec4<f32>,
+    @location(6) @interpolate(flat) sun_image_down: vec4<f32>,
+    @location(7) @interpolate(flat) moon_direction: vec4<f32>,
+    @location(8) @interpolate(flat) moon_image_down: vec4<f32>,
+    @location(9) @interpolate(flat) moon_atlas: vec2<f32>,
+    @location(10) @interpolate(flat) celestial_factors: vec4<f32>,
 }
 
 // Converts uniform sky colours per vertex and keeps star vertices free of those transfers.
+// A corner's NDC is its clip xy over clip w, so the interpolated ray matches per-pixel
+// evaluation exactly; the sky triangle's w is one.
 fn sky_vertex(position: vec4<f32>, star_alpha: f32) -> VertexOutput {
     var out: VertexOutput;
     out.position = position;
     out.star_alpha = star_alpha;
     if (star_alpha == 0.0) {
+        out.ray = view_ray_unnormalized(position.xy / position.w);
         out.zenith_gamma = tint_to_gamma(vec4(atmosphere.sky_zenith_rain.rgb, 1.0)).rgb;
         out.horizon_gamma = tint_to_gamma(vec4(atmosphere.sky_horizon_thunder.rgb, 1.0)).rgb;
         out.fog_gamma = tint_to_gamma(vec4(atmosphere.fog_color_start.rgb, 1.0)).rgb;
+        let sun_direction = normalize(atmosphere.sun_direction_daylight.xyz);
+        let moon_direction = normalize(atmosphere.moon_direction_phase.xyz);
+        // Native Sky/SunMoon render into the classic UNORM framebuffer in gamma
+        // space. The celestial quad maps −X→u1 and −Z→v0 with this rotating
+        // image-down basis; a world-up cross product instead flips both texture
+        // axes as the celestial body crosses the zenith.
+        out.sun_direction = vec4(sun_direction, 0.0);
+        out.sun_image_down = vec4(normalize(vec3(sun_direction.y, -sun_direction.x, 0.0)), 0.0);
+        out.moon_direction = vec4(moon_direction, 0.0);
+        out.moon_image_down = vec4(normalize(vec3(moon_direction.y, -moon_direction.x, 0.0)), 0.0);
+        let phase = u32(atmosphere.moon_direction_phase.w) % 8u;
+        out.moon_atlas = vec2(f32(phase % 4u), f32(phase / 4u));
+        out.celestial_factors = vec4(
+            celestial_visibility(0.0),
+            celestial_visibility(180.0),
+            celestial_weather_alpha(),
+            0.0,
+        );
+    } else {
+        out.ray = vec3(0.0);
     }
     return out;
 }
@@ -116,12 +150,14 @@ fn atmosphere_vertex(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
     return sky_vertex(vec4(clip_position, 0.0, 1.0), 0.0);
 }
 
-fn view_ray(position: vec2<f32>) -> vec3<f32> {
-    let viewport_uv = (position - view.viewport.xy) / view.viewport.zw;
-    let ndc = viewport_uv * vec2(2.0, -2.0) + vec2(-1.0, 1.0);
+// The un-normalized ray is affine in NDC: `view_from_clip` combines its NDC inputs
+// linearly, divides by the projection's constant clip-w row, and `world_from_view`
+// rotates. The fullscreen triangle therefore interpolates its corners exactly, and
+// fragments only normalize, instead of repeating two matrix products per pixel.
+fn view_ray_unnormalized(ndc: vec2<f32>) -> vec3<f32> {
     let view_position = view.view_from_clip * vec4(ndc, 1.0, 1.0);
     let view_direction = view_position.xyz / view_position.w;
-    return normalize((view.world_from_view * vec4(view_direction, 0.0)).xyz);
+    return (view.world_from_view * vec4(view_direction, 0.0)).xyz;
 }
 
 const SKY_RING = array<vec2<f32>, 10>(
@@ -142,7 +178,26 @@ fn sky_cross(a: vec2<f32>, b: vec2<f32>) -> f32 {
     return a.x * b.y - a.y * b.x;
 }
 
+// Reads one ring point through literal indices: a dynamically indexed const array is
+// copied into per-invocation scratch by several compilers, once per sky fragment.
+fn sky_ring(index: u32) -> vec2<f32> {
+    var point = SKY_RING[0];
+    point = select(point, SKY_RING[1], index == 1u);
+    point = select(point, SKY_RING[2], index == 2u);
+    point = select(point, SKY_RING[3], index == 3u);
+    point = select(point, SKY_RING[4], index == 4u);
+    point = select(point, SKY_RING[5], index == 5u);
+    point = select(point, SKY_RING[6], index == 6u);
+    point = select(point, SKY_RING[7], index == 7u);
+    point = select(point, SKY_RING[8], index == 8u);
+    point = select(point, SKY_RING[9], index == 9u);
+    return point;
+}
+
 // Finds the same decagon wedge in at most three bisections, including its asymmetric seam.
+// The bisection is unrolled rather than looped: three halvings always settle a span of
+// five, and a step on an already-settled span keeps `middle == lower`, so the result
+// matches the loop exactly while every ring read stays at a literal index.
 fn sky_sector(point: vec2<f32>) -> u32 {
     var lower = 0u;
     var upper = 5u;
@@ -152,11 +207,12 @@ fn sky_sector(point: vec2<f32>) -> u32 {
         lower = 5u;
         upper = 10u;
     }
-    while (upper - lower > 1u) {
-        let middle = (lower + upper) / 2u;
-        if (sky_cross(SKY_RING[middle], point) >= 0.0) { lower = middle; }
-        else { upper = middle; }
-    }
+    let middle = (lower + upper) / 2u;
+    if (sky_cross(sky_ring(middle), point) >= 0.0) { lower = middle; } else { upper = middle; }
+    let second = (lower + upper) / 2u;
+    if (sky_cross(sky_ring(second), point) >= 0.0) { lower = second; } else { upper = second; }
+    let third = (lower + upper) / 2u;
+    if (sky_cross(sky_ring(third), point) >= 0.0) { lower = third; } else { upper = third; }
     return lower;
 }
 
@@ -165,8 +221,8 @@ fn native_sky_fog_weight(ray: vec3<f32>) -> f32 {
     if (ray.y <= 0.0) { return 1.0; }
     let point = ray.xz * (256.0 / 2000.0) / ray.y;
     let index = sky_sector(point);
-    let a = SKY_RING[index];
-    let b = SKY_RING[(index + 1u) % 10u];
+    let a = sky_ring(index);
+    let b = sky_ring((index + 1u) % 10u);
     let determinant = sky_cross(a, b);
     let alpha = sky_cross(point, b) / determinant;
     let beta = sky_cross(a, point) / determinant;
@@ -177,11 +233,16 @@ fn native_sky_fog_weight(ray: vec3<f32>) -> f32 {
 
 // The stock orbital transform keeps local-X on−Z through the whole
 // orbit. The celestial quad maps−X→u1 and−Z→v0, hence fixed+Z
-// image-right and this rotating image-down basis. A world-up cross product
-// instead flips both texture axes as the celestial body crosses the zenith.
-fn celestial_uv(ray: vec3<f32>, direction: vec3<f32>, half_extent: f32) -> vec3<f32> {
+// image-right and the rotating image-down basis computed once per frame
+// in `sky_vertex`, where a world-up cross product instead flips both
+// texture axes as the celestial body crosses the zenith.
+fn celestial_uv(
+    ray: vec3<f32>,
+    direction: vec3<f32>,
+    image_down: vec3<f32>,
+    half_extent: f32,
+) -> vec3<f32> {
     let right = vec3(0.0, 0.0, 1.0);
-    let image_down = normalize(vec3(direction.y, -direction.x, 0.0));
     let facing = dot(ray, direction);
     let local = vec2(dot(ray, right), dot(ray, image_down)) / max(facing, 0.0001) / half_extent;
     let inside = facing > 0.0 && max(abs(local.x), abs(local.y)) <= 1.0;
@@ -225,25 +286,34 @@ fn sky_output(colour: vec3<f32>) -> vec4<f32> {
 }
 
 // Outside its quad a sprite adds `rgb * 0`, which is zero for every finite sample, so those
-// pixels skip the texture fetch and transfer.
-fn sample_sun(ray: vec3<f32>, direction: vec3<f32>) -> vec4<f32> {
-    let mapping = celestial_uv(ray, direction, SUN_HALF_EXTENT);
+// pixels skip the texture fetch and transfer. Direction, basis and factors arrive from the
+// vertex stage, which derives them once per frame.
+fn sample_sun(
+    ray: vec3<f32>,
+    direction: vec3<f32>,
+    image_down: vec3<f32>,
+    visible: f32,
+    weather: f32,
+) -> vec4<f32> {
+    let mapping = celestial_uv(ray, direction, image_down, SUN_HALF_EXTENT);
     if (mapping.z == 0.0) { return vec4(0.0); }
     let sampled = textureSampleLevel(sun_texture, atmosphere_sampler, mapping.xy, 0.0);
-    let visible = celestial_visibility(0.0);
-    return vec4(tint_to_gamma(sampled).rgb, sampled.a * mapping.z * visible * celestial_weather_alpha());
+    return vec4(tint_to_gamma(sampled).rgb, sampled.a * mapping.z * visible * weather);
 }
 
-fn sample_moon(ray: vec3<f32>, direction: vec3<f32>) -> vec4<f32> {
-    let mapping = celestial_uv(ray, direction, MOON_HALF_EXTENT);
+fn sample_moon(
+    ray: vec3<f32>,
+    direction: vec3<f32>,
+    image_down: vec3<f32>,
+    visible: f32,
+    weather: f32,
+    atlas_row_column: vec2<f32>,
+) -> vec4<f32> {
+    let mapping = celestial_uv(ray, direction, image_down, MOON_HALF_EXTENT);
     if (mapping.z == 0.0) { return vec4(0.0); }
-    let phase = u32(atmosphere.moon_direction_phase.w) % 8u;
-    let phase_column = phase % 4u;
-    let phase_row = phase / 4u;
-    let atlas_uv = (vec2(f32(phase_column), f32(phase_row)) + mapping.xy) / vec2(4.0, 2.0);
+    let atlas_uv = (atlas_row_column + mapping.xy) / vec2(4.0, 2.0);
     let sampled = textureSampleLevel(moon_phases_texture, atmosphere_sampler, atlas_uv, 0.0);
-    let visible = celestial_visibility(180.0);
-    return vec4(tint_to_gamma(sampled).rgb, sampled.a * mapping.z * visible * celestial_weather_alpha());
+    return vec4(tint_to_gamma(sampled).rgb, sampled.a * mapping.z * visible * weather);
 }
 
 // Native Stars fragment outputs vertexRGB*StarsColorRGB*vertexAlpha.
@@ -289,18 +359,29 @@ fn atmosphere_fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (kind == 1u) {
         return vec4(atmosphere.sky_horizon_thunder.rgb, 1.0);
     }
-    let ray = view_ray(in.position.xy);
+    let ray = normalize(in.ray);
     if (kind == 2u) {
         return sky_output(end_sky(ray, in.fog_gamma));
     }
     var colour = native_sky_colour(native_sky_fog_weight(ray), in.zenith_gamma, in.horizon_gamma);
 
-    let sun_direction = normalize(atmosphere.sun_direction_daylight.xyz);
-    let sun = sample_sun(ray, sun_direction);
+    let sun = sample_sun(
+        ray,
+        in.sun_direction.xyz,
+        in.sun_image_down.xyz,
+        in.celestial_factors.x,
+        in.celestial_factors.z,
+    );
     colour = composite_celestial(colour, sun.rgb, sun.a);
 
-    let moon_direction = normalize(atmosphere.moon_direction_phase.xyz);
-    let moon = sample_moon(ray, moon_direction);
+    let moon = sample_moon(
+        ray,
+        in.moon_direction.xyz,
+        in.moon_image_down.xyz,
+        in.celestial_factors.y,
+        in.celestial_factors.z,
+        in.moon_atlas,
+    );
     colour = composite_celestial(colour, moon.rgb, moon.a);
 
     return sky_output(colour);
@@ -316,7 +397,7 @@ struct PackSkyboxOutput {
 fn pack_skybox_fragment(in: VertexOutput) -> PackSkyboxOutput {
     let code = u32(atmosphere.sky_extra.w + 0.5);
     if (skybox.parameters.y == 0.0 || skybox.parameters.z == 0.0 || code % 4u == 1u) { discard; }
-    let ray = view_ray(in.position.xy);
+    let ray = normalize(in.ray);
     let mapping = pack_skybox_mapping(ray, skybox.parameters.x);
     let sampled = sample_pack_skybox(mapping);
     let exit = pack_skybox_exit(ray, skybox.parameters.x);
