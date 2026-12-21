@@ -423,9 +423,11 @@ impl Specializer<RenderPipeline> for AtmospherePipelineSpecializer {
         descriptor: &mut RenderPipelineDescriptor,
     ) -> Result<Canonical<Self::Key>, BevyError> {
         descriptor.multisample.count = key.msaa.samples();
-        let target = descriptor.fragment.as_mut().unwrap().targets[0]
-            .as_mut()
-            .unwrap();
+        let fragment = descriptor.fragment.as_mut().unwrap();
+        if !key.hdr {
+            fragment.shader_defs.push("NATIVE_GAMMA_BLEND".into());
+        }
+        let target = fragment.targets[0].as_mut().unwrap();
         target.format = if key.hdr {
             render_scene::SCENE_HDR_FORMAT
         } else {
@@ -433,14 +435,6 @@ impl Specializer<RenderPipeline> for AtmospherePipelineSpecializer {
             // round trip out of every sky pixel.
             render_scene::SCENE_COLOR_FORMAT.remove_srgb_suffix()
         };
-        if !key.hdr {
-            descriptor
-                .fragment
-                .as_mut()
-                .unwrap()
-                .shader_defs
-                .push("NATIVE_GAMMA_BLEND".into());
-        }
         target.blend = if key.stars {
             Some(native_star_blend())
         } else if key.skybox {
@@ -457,7 +451,7 @@ impl Specializer<RenderPipeline> for AtmospherePipelineSpecializer {
             descriptor.depth_stencil.as_mut().unwrap().depth_compare =
                 Some(CompareFunction::Greater);
         }
-        descriptor.fragment.as_mut().unwrap().entry_point = Some(
+        fragment.entry_point = Some(
             if key.skybox {
                 "pack_skybox_fragment"
             } else {
