@@ -9,8 +9,8 @@ import render::chunk_bindings::{
 };
 import render::material::{MaterialGpu, materials, positional_material_id, texture_layer, texture_page, texture_uv_scale, texture_gradient_scale};
 import render::world_projection::{section_camera_offset, camera_offset_clip};
-import render::biome_tint::blended_biome_tint;
-import render::lighting::{light_ao_factor, light_colour, face_shade, point_lit_terrain_light_colour, tint_to_gamma, tint_to_linear, terrain_light_levels};
+import render::biome_tint::blended_biome_tint_gamma;
+import render::lighting::{light_ao_factor, light_colour, face_shade, point_lit_terrain_light_colour, tint_to_linear, terrain_light_levels};
 @if(ENHANCED)
 import render::enhanced::common::CLASS_WATER;
 @if(ENHANCED)
@@ -292,7 +292,7 @@ fn vertex_for_record(record_index: u32, vertex_index: u32) -> VertexOutput {
     out.textures.x = frame.current;
     out.textures.y = frame.next;
     out.frame_blend = frame.blend;
-    out.water_tint = blended_biome_tint(
+    out.water_tint = blended_biome_tint_gamma(
         0x30u,
         0u,
         u32(decoded.chunk_origin.w),
@@ -392,9 +392,8 @@ fn apply_distance_fog(colour: vec3<f32>, world_position: vec3<f32>) -> vec3<f32>
 @if(!ENHANCED)
 fn native_liquid_colour(@if(!ENHANCED)
 sampled_gamma: vec3<f32>, @if(!ENHANCED)
-tint_linear: vec3<f32>, @if(!ENHANCED)
+tint_gamma: vec3<f32>, @if(!ENHANCED)
 in: VertexOutput) -> vec3<f32> {
-    let tint_gamma = tint_to_gamma(vec4(tint_linear, 1.0)).rgb;
     let face_tint = floor(clamp(tint_gamma * in.native_face_shade, vec3(0.0), vec3(1.0)) * 255.0 + vec3(0.0001)) / 255.0;
     let base_gamma = sampled_gamma * face_tint * point_lit_terrain_light_colour(in.native_light_levels, in.world_position);
     let distance_to_camera = distance(in.world_position, view.world_position);
