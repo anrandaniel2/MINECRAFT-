@@ -661,9 +661,13 @@ impl ActorPipelineKey {
         };
         let format = if self.hdr {
             render_scene::SCENE_HDR_FORMAT
-        } else if super::phase::sorted(self.material, &raster)
-            && crate::chunk::transparent::gamma_pass::admitted(self.hdr, self.msaa, self.enhanced)
-        {
+        } else if crate::chunk::transparent::gamma_pass::admitted(
+            self.hdr,
+            self.msaa,
+            self.enhanced,
+        ) {
+            // Actor shading composes in gamma space; both the opaque and sorted passes write
+            // those encoded values through the raw view.
             render_scene::SCENE_COLOR_FORMAT.remove_srgb_suffix()
         } else {
             render_scene::SCENE_COLOR_FORMAT
@@ -734,10 +738,9 @@ impl Specializer<RenderPipeline> for ActorPipelineSpecializer {
         crate::actor::material::lower_raster(descriptor, &contract.raster);
         let fragment = descriptor.fragment.as_mut().unwrap();
         fragment.targets[0].as_mut().unwrap().format = contract.format;
-        // Sorted-pass spans share the transparent pass's gamma-encoded target.
-        if super::phase::sorted(key.material, &key.raster())
-            && crate::chunk::transparent::gamma_pass::admitted(key.hdr, key.msaa, key.enhanced)
-        {
+        // Opaque and sorted spans share the gamma-encoded target whenever vanilla shading is
+        // admitted for the view.
+        if crate::chunk::transparent::gamma_pass::admitted(key.hdr, key.msaa, key.enhanced) {
             fragment.shader_defs.push(bevy::shader::ShaderDefVal::Bool(
                 "ACTOR_GAMMA_BLEND".into(),
                 true,

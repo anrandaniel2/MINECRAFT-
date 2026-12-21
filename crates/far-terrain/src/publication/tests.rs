@@ -251,3 +251,17 @@ fn empty_sections_and_session_replacement_use_current_publications_only() {
         .extend(column.keys.into_iter().map(|key| (key, 3)));
     column.frame();
 }
+
+/// A near column whose sections all sit outside the vertical window hides far terrain.
+#[test]
+fn vertically_excluded_near_column_hides_far_terrain() {
+    let column = Column::new();
+    let key = column.keys[0].chunk();
+    let mut target = column.target.clone();
+    target.near = Arc::new(HashMap::from([(key, HashMap::new())]));
+    let mut state = TerrainPublication::default();
+    state.publish(&target, &HashMap::new(), |_| true);
+    assert!(state.near_columns().any(|candidate| candidate == key));
+    assert!(!state.far_columns().any(|candidate| candidate == key));
+    assert!(state.draws_near(key));
+}

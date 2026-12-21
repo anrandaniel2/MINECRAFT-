@@ -16,6 +16,7 @@ fn flat(height: i16) -> ColumnSummary {
         height,
         rgb: [90, 140, 60],
         water_depth: 0,
+        material: SurfaceCell::NO_MATERIAL,
     });
     summary
 }

@@ -139,17 +139,16 @@ fn vanilla_base_pipeline_construction_matches_baseline() {
                     colour.format,
                     if hdr {
                         render_scene::SCENE_HDR_FORMAT
-                    } else if blended {
-                        render_scene::SCENE_COLOR_FORMAT.remove_srgb_suffix()
                     } else {
-                        render_scene::SCENE_COLOR_FORMAT
+                        // Opaque and transparent terrain both write gamma when admitted.
+                        render_scene::SCENE_COLOR_FORMAT.remove_srgb_suffix()
                     }
                 );
                 assert_eq!(
                     fragment_state
                         .shader_defs
                         .contains(&"NATIVE_GAMMA_BLEND".into()),
-                    blended && !hdr
+                    !hdr
                 );
                 assert_eq!(colour.blend, blended.then_some(BlendState::ALPHA_BLENDING));
                 assert_eq!(

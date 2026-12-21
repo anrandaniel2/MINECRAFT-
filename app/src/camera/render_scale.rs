@@ -50,6 +50,18 @@ const DYNAMIC_LOOSE_FRACTION: f32 = 0.75;
 const DYNAMIC_MAX_SAMPLE_SECS: f32 = 0.2;
 #[cfg(not(target_arch = "wasm32"))]
 const DEFAULT_FRAME_SECS: f32 = 1.0 / 60.0;
+/// Seconds a lower scale is given to improve the achieved frame interval before it is trusted.
+#[cfg(not(target_arch = "wasm32"))]
+const DYNAMIC_PROBE_SECONDS: f32 = 1.2;
+/// A drop must bring the achieved interval below this fraction of its baseline to stay.
+#[cfg(not(target_arch = "wasm32"))]
+const DYNAMIC_PROBE_IMPROVEMENT: f32 = 0.9;
+/// Seconds after an unhelpful drop before the resolution may drop again.
+#[cfg(not(target_arch = "wasm32"))]
+const DYNAMIC_INEFFECTIVE_HOLD: f32 = 6.0;
+/// GPU time below this share of the achieved frame interval leaves clear headroom.
+#[cfg(not(target_arch = "wasm32"))]
+const DYNAMIC_GPU_FRAME_SHARE: f32 = 0.45;
 
 #[derive(Resource)]
 struct RenderScaleOverride(Option<f32>);
@@ -67,22 +79,35 @@ impl Default for DynamicRenderScale {
     }
 }
 
+/// A recent scale drop waiting to prove it shortened the achieved frame interval.
+#[cfg(not(target_arch = "wasm32"))]
+struct ScaleProbe {
+    before: f32,
+    baseline_frame_nanos: f32,
+    elapsed: f32,
+}
+
 /// Adaptive resolution state; the transform is pure so tests step it without a window.
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Resource)]
 struct DynamicResolution {
     enabled: bool,
     scale: f32,
-    /// Smoothed GPU duration (nanoseconds) or frame interval when no GPU clock is reported.
-    smoothed_nanos: f32,
+    /// Smoothed GPU duration in nanoseconds when the GPU reports one.
+    smoothed_gpu_nanos: f32,
+    /// Smoothed achieved frame interval in nanoseconds.
+    smoothed_frame_nanos: f32,
     /// Last GPU sample consumed, so a repeated read-back is not smoothed twice.
     last_gpu_nanos: Option<u64>,
-    /// Whether `smoothed_nanos` currently holds GPU durations rather than frame intervals.
+    /// Whether the last observation carried a GPU duration rather than only a frame interval.
     gpu_samples: bool,
-    /// Whether `smoothed_nanos` holds any sample at all.
-    have_sample: bool,
+    have_gpu: bool,
+    have_frame: bool,
     cooldown: f32,
     headroom: f32,
+    probe: Option<ScaleProbe>,
+    /// Seconds during which resolution stays put because a drop did not help.
+    ineffective_for: f32,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -91,12 +116,16 @@ impl DynamicResolution {
         Self {
             enabled,
             scale: 1.0,
-            smoothed_nanos: 0.0,
+            smoothed_gpu_nanos: 0.0,
+            smoothed_frame_nanos: 0.0,
             last_gpu_nanos: None,
             gpu_samples: false,
-            have_sample: false,
+            have_gpu: false,
+            have_frame: false,
             cooldown: 0.0,
             headroom: 0.0,
+            probe: None,
+            ineffective_for: 0.0,
         }
     }
 
@@ -110,8 +139,16 @@ impl DynamicResolution {
             return None;
         }
         self.cooldown = (self.cooldown - dt_secs).max(0.0);
+        self.ineffective_for = (self.ineffective_for - dt_secs).max(0.0);
         let budget_nanos = budget.as_secs_f32() * 1_000_000_000.0;
         let target = budget_nanos * DYNAMIC_BUDGET_FRACTION;
+        let frame_sample = dt_secs * 1_000_000_000.0;
+        if self.have_frame {
+            self.smoothed_frame_nanos += (frame_sample - self.smoothed_frame_nanos) * 0.2;
+        } else {
+            self.smoothed_frame_nanos = frame_sample;
+            self.have_frame = true;
+        }
         let use_gpu = gpu.is_some();
         match gpu {
             Some(gpu) => {
@@ -119,58 +156,97 @@ impl DynamicResolution {
                 if self.last_gpu_nanos != Some(nanos) || !self.gpu_samples {
                     self.last_gpu_nanos = Some(nanos);
                     let sample = nanos as f32;
-                    if self.gpu_samples && self.have_sample {
-                        self.smoothed_nanos += (sample - self.smoothed_nanos) * 0.3;
+                    if self.gpu_samples && self.have_gpu {
+                        self.smoothed_gpu_nanos += (sample - self.smoothed_gpu_nanos) * 0.3;
                     } else {
-                        self.smoothed_nanos = sample;
+                        self.smoothed_gpu_nanos = sample;
                     }
                     self.gpu_samples = true;
-                    self.have_sample = true;
+                    self.have_gpu = true;
                 }
             }
             None => {
-                let sample = dt_secs * 1_000_000_000.0;
-                if self.gpu_samples || !self.have_sample {
-                    self.smoothed_nanos = sample;
-                } else {
-                    self.smoothed_nanos += (sample - self.smoothed_nanos) * 0.2;
-                }
                 self.gpu_samples = false;
-                self.have_sample = true;
                 self.last_gpu_nanos = None;
+                self.have_gpu = false;
+                self.smoothed_gpu_nanos = 0.0;
             }
         }
-        if !self.have_sample {
+        // A drop is trusted only when the achieved frame interval improves. When the GPU
+        // finishes earlier but the same interval remains, resolution was not the limiter.
+        if let Some(mut probe) = self.probe.take() {
+            probe.elapsed += dt_secs;
+            if probe.elapsed < DYNAMIC_PROBE_SECONDS {
+                self.probe = Some(probe);
+                return None;
+            }
+            if self.have_frame
+                && self.smoothed_frame_nanos
+                    > probe.baseline_frame_nanos * DYNAMIC_PROBE_IMPROVEMENT
+            {
+                self.ineffective_for = DYNAMIC_INEFFECTIVE_HOLD;
+                self.cooldown = 0.0;
+                self.headroom = 0.0;
+                if self.scale < probe.before {
+                    self.scale = probe.before;
+                    return Some(self.scale);
+                }
+            }
+        }
+        if use_gpu && !self.have_gpu {
             return None;
         }
-        // Without GPU timestamps, a vsynced display reports the budget itself; only a missed
-        // refresh (or a loose cap) distinguishes a starved GPU.
-        let over_limit = if use_gpu {
-            self.smoothed_nanos > target
+        let frame_missed =
+            self.have_frame && self.smoothed_frame_nanos > budget_nanos * DYNAMIC_MISSED_REFRESH;
+        let gpu_within_frame = self.have_gpu
+            && self.have_frame
+            && self.smoothed_gpu_nanos < self.smoothed_frame_nanos * DYNAMIC_GPU_FRAME_SHARE;
+        let over_limit = if self.have_gpu {
+            self.smoothed_gpu_nanos > target && (!gpu_within_frame || !frame_missed)
         } else {
-            self.smoothed_nanos > budget_nanos * DYNAMIC_MISSED_REFRESH
+            frame_missed
         };
-        if over_limit && self.cooldown <= 0.0 && self.scale > MIN_DYNAMIC_SCALE {
-            let ratio = (self.smoothed_nanos / target).max(1.0);
+        if over_limit
+            && self.ineffective_for <= 0.0
+            && self.cooldown <= 0.0
+            && self.scale > MIN_DYNAMIC_SCALE
+        {
+            let ratio = if self.have_gpu {
+                (self.smoothed_gpu_nanos / target).max(1.0)
+            } else {
+                (self.smoothed_frame_nanos / budget_nanos).max(1.0)
+            };
             let proposed = (self.scale / ratio.sqrt()).clamp(MIN_DYNAMIC_SCALE, 1.0);
             let stepped = proposed.clamp(self.scale - 0.25, self.scale - 0.02);
             let next = ((stepped * 100.0).round() / 100.0).clamp(MIN_DYNAMIC_SCALE, 1.0);
             if next < self.scale {
+                self.probe = Some(ScaleProbe {
+                    before: self.scale,
+                    baseline_frame_nanos: self.smoothed_frame_nanos.max(1.0),
+                    elapsed: 0.0,
+                });
                 self.scale = next;
                 self.cooldown = DYNAMIC_DROP_INTERVAL;
                 self.headroom = 0.0;
                 return Some(self.scale);
             }
         }
-        let has_headroom = if use_gpu {
-            self.smoothed_nanos < target * (DYNAMIC_HEADROOM_FRACTION / DYNAMIC_BUDGET_FRACTION)
+        let has_headroom = if self.have_gpu {
+            self.smoothed_gpu_nanos < target * (DYNAMIC_HEADROOM_FRACTION / DYNAMIC_BUDGET_FRACTION)
+                || self.have_frame
+                    && self.smoothed_gpu_nanos < self.smoothed_frame_nanos * DYNAMIC_GPU_FRAME_SHARE
         } else {
-            self.smoothed_nanos < budget_nanos * DYNAMIC_LOOSE_FRACTION
+            self.smoothed_frame_nanos < budget_nanos * DYNAMIC_LOOSE_FRACTION
         };
         if has_headroom && self.scale < 1.0 {
             self.headroom += dt_secs;
-            if self.headroom >= DYNAMIC_HEADROOM_HOLD && self.cooldown <= 0.0 {
-                let next = ((self.scale + 0.05) * 100.0).round().min(100.0) / 100.0;
+            // A CPU-bound frame that lowers resolution without helping gets its pixels back
+            // quickly instead of staying blurry for the GPU's sake.
+            let wasted = frame_missed && gpu_within_frame;
+            let hold = if wasted { 0.5 } else { DYNAMIC_HEADROOM_HOLD };
+            let step = if wasted { 0.1 } else { 0.05 };
+            if self.headroom >= hold && self.cooldown <= 0.0 {
+                let next = ((self.scale + step) * 100.0).round().min(100.0) / 100.0;
                 if next > self.scale {
                     self.scale = next;
                     self.cooldown = DYNAMIC_RAISE_INTERVAL;
@@ -186,12 +262,16 @@ impl DynamicResolution {
 
     /// Returns native scale when the controller stops being applicable, restoring it once.
     fn reset(&mut self) -> Option<f32> {
-        self.smoothed_nanos = 0.0;
+        self.smoothed_gpu_nanos = 0.0;
+        self.smoothed_frame_nanos = 0.0;
         self.last_gpu_nanos = None;
         self.gpu_samples = false;
-        self.have_sample = false;
+        self.have_gpu = false;
+        self.have_frame = false;
         self.cooldown = 0.0;
         self.headroom = 0.0;
+        self.probe = None;
+        self.ineffective_for = 0.0;
         (self.scale != 1.0).then(|| {
             self.scale = 1.0;
             1.0
@@ -709,17 +789,25 @@ mod tests {
             .observe(Some(Duration::from_micros(19_000)), FRAME_BUDGET, FRAME)
             .expect("a GPU frame above the budget lowers the scale");
         assert!(dropped < 0.8 && dropped >= MIN_DYNAMIC_SCALE, "{dropped}");
+        assert!(
+            controller.probe.is_some(),
+            "a drop waits for the frame interval to prove it helped"
+        );
         assert_eq!(
             controller.observe(Some(Duration::from_micros(9_000)), FRAME_BUDGET, FRAME),
             None,
-            "the cooldown bounds how often the targets reallocate"
+            "the probe holds further changes until the interval is known"
         );
         let mut low = DynamicResolution::new(true);
-        for _ in 0..20 {
-            low.observe(Some(Duration::from_micros(4_000_000)), FRAME_BUDGET, FRAME);
-            low.cooldown = 0.0;
-        }
-        assert_eq!(low.scale, MIN_DYNAMIC_SCALE);
+        low.have_frame = true;
+        low.smoothed_frame_nanos = 100_000_000.0;
+        low.scale = MIN_DYNAMIC_SCALE + 0.02;
+        let clamped = low.observe(
+            Some(Duration::from_micros(500_000)),
+            FRAME_BUDGET,
+            Duration::from_micros(60_000),
+        );
+        assert_eq!(clamped, Some(MIN_DYNAMIC_SCALE));
     }
 
     #[test]
@@ -741,9 +829,9 @@ mod tests {
             .observe(Some(Duration::from_micros(19_000)), FRAME_BUDGET, FRAME)
             .unwrap();
         let mut rose = None;
-        for frame in 0..600u64 {
+        for frame in 0..900u64 {
             let gpu = Duration::from_nanos(4_000_000 + frame * 1_000);
-            if let Some(scale) = controller.observe(Some(gpu), FRAME_BUDGET, FRAME) {
+            if let Some(scale) = controller.observe(Some(gpu), FRAME_BUDGET, FRAME_BUDGET) {
                 rose = Some((frame, scale));
                 break;
             }
@@ -753,6 +841,63 @@ mod tests {
         assert!(
             frame > 60,
             "the scale did not rise before a second of headroom"
+        );
+    }
+
+    #[test]
+    fn dynamic_scale_restores_a_drop_that_does_not_improve_the_frame() {
+        let mut controller = DynamicResolution::new(true);
+        let slow = Duration::from_micros(24_000);
+        let dropped = controller
+            .observe(Some(Duration::from_micros(19_000)), FRAME_BUDGET, slow)
+            .expect("a GPU frame above the budget lowers the scale");
+        assert!(dropped < 1.0);
+        let mut restored = None;
+        for frame in 0..200u64 {
+            // The GPU gets cheaper, but a CPU-bound frame interval stays at 24 ms.
+            let gpu = Duration::from_micros(8_000) + Duration::from_nanos(frame * 1_000);
+            if let Some(scale) = controller.observe(Some(gpu), FRAME_BUDGET, slow) {
+                restored = Some(scale);
+                break;
+            }
+        }
+        assert_eq!(restored, Some(1.0), "an unhelpful drop returns the pixels");
+        assert!(
+            controller.ineffective_for > 0.0,
+            "the controller pauses further drops after a wasted change"
+        );
+        assert_eq!(
+            controller.observe(Some(Duration::from_micros(40_000)), FRAME_BUDGET, slow),
+            None,
+            "no drop is attempted during the ineffective hold"
+        );
+        assert_eq!(controller.scale, 1.0);
+    }
+
+    #[test]
+    fn dynamic_scale_keeps_a_drop_that_improves_the_frame() {
+        let mut controller = DynamicResolution::new(true);
+        let dropped = controller
+            .observe(
+                Some(Duration::from_micros(19_000)),
+                FRAME_BUDGET,
+                Duration::from_micros(33_000),
+            )
+            .unwrap();
+        for frame in 0..200u64 {
+            let gpu = Duration::from_micros(8_000) + Duration::from_nanos(frame * 1_000);
+            controller.observe(Some(gpu), FRAME_BUDGET, Duration::from_micros(22_000));
+            if controller.probe.is_none() {
+                break;
+            }
+        }
+        assert!(
+            controller.probe.is_none(),
+            "the probe completed within the improved interval"
+        );
+        assert_eq!(
+            controller.scale, dropped,
+            "a drop that shortens the frame interval stays"
         );
     }
 

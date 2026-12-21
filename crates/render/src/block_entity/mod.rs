@@ -1,5 +1,5 @@
 //! GPU passes for block models and selection overlays.
-mod gpu;
+pub(crate) mod gpu;
 use bevy::render::render_resource::{BlendComponent, BlendFactor, BlendOperation, BlendState};
 pub use gpu::BlockEntityRenderPlugin;
 pub(crate) use gpu::{

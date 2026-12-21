@@ -143,6 +143,7 @@ fn blended_and_additive_particles_keep_their_translucent_pipeline() {
                         msaa: Msaa::Off,
                         hdr: false,
                         material,
+                        gamma: crate::chunk::transparent::gamma_pass::opaque_gamma(false, false),
                     },
                 )
                 .unwrap()

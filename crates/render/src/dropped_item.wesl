@@ -105,5 +105,9 @@ fn item_fragment(input: VertexOutput) -> @location(0) vec4<f32> {
     if (input.glint_scale.x > 0.0) {
         lit += item_foil(input.uv, input.glint_scale, light);
     }
-    return tint_to_linear(vec4(actor_distance_fog(lit, input.world_position, view.world_position), color.a));
+    let fogged = actor_distance_fog(lit, input.world_position, view.world_position);
+    @if(NATIVE_GAMMA_BLEND)
+    return vec4(fogged, color.a);
+    @if(!NATIVE_GAMMA_BLEND)
+    return tint_to_linear(vec4(fogged, color.a));
 }

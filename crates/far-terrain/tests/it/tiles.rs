@@ -11,6 +11,7 @@ fn flat(height: i16) -> ColumnSummary {
         height,
         rgb: [10, 200, 30],
         water_depth: 0,
+        material: SurfaceCell::NO_MATERIAL,
     });
     summary
 }
@@ -266,11 +267,13 @@ fn coarse_water_cells_keep_the_sea_level() {
         height: 63,
         rgb: [20, 60, 200],
         water_depth: 6,
+        material: SurfaceCell::NO_MATERIAL,
     });
     summary.cells_mut()[0] = SurfaceCell {
         height: 90,
         rgb: [30, 140, 40],
         water_depth: 0,
+        material: SurfaceCell::NO_MATERIAL,
     };
     let grid = TileGrid::build(key, &[(ColumnPos::new(0, 0), summary)]);
     assert_eq!(grid.cell(0, 0).height, 63);

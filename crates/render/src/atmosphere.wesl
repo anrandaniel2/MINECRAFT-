@@ -282,7 +282,11 @@ fn native_sky_colour(weight: f32, zenith_gamma: vec3<f32>, horizon_gamma: vec3<f
 }
 
 fn sky_output(colour: vec3<f32>) -> vec4<f32> {
-    return tint_to_linear(vec4(clamp(colour, vec3(0.0), vec3(1.0)), 1.0));
+    let clamped = clamp(colour, vec3(0.0), vec3(1.0));
+    @if(NATIVE_GAMMA_BLEND)
+    return vec4(clamped, 1.0);
+    @if(!NATIVE_GAMMA_BLEND)
+    return tint_to_linear(vec4(clamped, 1.0));
 }
 
 // Outside its quad a sprite adds `rgb * 0`, which is zero for every finite sample, so those
@@ -350,13 +354,22 @@ fn atmosphere_fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let code = u32(atmosphere.sky_extra.w + 0.5);
     if (in.star_alpha > 0.0) {
         if (code != 0u || atmosphere.sky_extra.x <= 0.0) { discard; }
+        @if(NATIVE_GAMMA_BLEND)
+        return native_star_colour(in.star_alpha);
+        @if(!NATIVE_GAMMA_BLEND)
         return tint_to_linear(native_star_colour(in.star_alpha));
     }
     if (code / 4u != 0u) {
+        @if(NATIVE_GAMMA_BLEND)
+        return vec4(in.fog_gamma, 1.0);
+        @if(!NATIVE_GAMMA_BLEND)
         return vec4(atmosphere.fog_color_start.rgb, 1.0);
     }
     let kind = code % 4u;
     if (kind == 1u) {
+        @if(NATIVE_GAMMA_BLEND)
+        return vec4(in.horizon_gamma, 1.0);
+        @if(!NATIVE_GAMMA_BLEND)
         return vec4(atmosphere.sky_horizon_thunder.rgb, 1.0);
     }
     let ray = normalize(in.ray);
@@ -403,5 +416,8 @@ fn pack_skybox_fragment(in: VertexOutput) -> PackSkyboxOutput {
     let exit = pack_skybox_exit(ray, skybox.parameters.x);
     let distance = min(exit.x, min(exit.y, exit.z)) * skybox.parameters.w;
     let clip = view.clip_from_world * vec4(ray * distance + view.world_position, 1.0);
+    @if(NATIVE_GAMMA_BLEND)
+    return PackSkyboxOutput(sampled, clamp(clip.z / clip.w, 0.0, 1.0));
+    @if(!NATIVE_GAMMA_BLEND)
     return PackSkyboxOutput(tint_to_linear(sampled), clamp(clip.z / clip.w, 0.0, 1.0));
 }

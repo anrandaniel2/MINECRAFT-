@@ -123,6 +123,22 @@ pub(in crate::chunk) fn build(compact: bool, tint_cache: bool) -> [RenderPipelin
     // Apply after cloning: model geometry includes the opaque stairs/slabs
     // that must win a shared plane against a two-sided cutout cube.
     terrain_cutout::apply(&mut descriptor);
+    // Vanilla opaque terrain shades in gamma space like installed RenderChunk. When the
+    // specializer admits it, the raw view stores those values directly and the sRGB round
+    // trip disappears; otherwise the definition is stripped and the sRGB target stands.
+    for pipeline in [
+        &mut descriptor,
+        &mut solid_descriptor,
+        &mut model_descriptor,
+        &mut depth_liquid_descriptor,
+    ] {
+        pipeline
+            .fragment
+            .as_mut()
+            .expect("opaque terrain fragment")
+            .shader_defs
+            .push("NATIVE_GAMMA_BLEND".into());
+    }
     [
         descriptor,
         solid_descriptor,

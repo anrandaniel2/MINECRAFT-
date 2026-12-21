@@ -1,5 +1,5 @@
 import bevy_render::view::View;
-import render::lighting::{lit_colour, light_colour};
+import render::lighting::{lit_colour, light_colour, tint_to_gamma};
 
 // Port of the vanilla RenderDragon `Weather` material: wrapped particle streaks stretched along
 // the layer velocity, hidden below each column's occlusion height.
@@ -139,5 +139,9 @@ fn weather_fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         0.0,
         1.0,
     );
-    return vec4(mix(lit, atmosphere.fog_color_start.rgb, fog), texel.a);
+    let colour = mix(lit, atmosphere.fog_color_start.rgb, fog);
+    @if(NATIVE_GAMMA_BLEND)
+    return vec4(tint_to_gamma(vec4(colour, 1.0)).rgb, texel.a);
+    @if(!NATIVE_GAMMA_BLEND)
+    return vec4(colour, texel.a);
 }

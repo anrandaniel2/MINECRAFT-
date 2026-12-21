@@ -7,6 +7,7 @@ pub fn hilly() -> ColumnSummary {
             height: 60 + (index % 7) as i16 - (index / 40) as i16,
             rgb: [index as u8, 120, 255 - index as u8],
             water_depth: (index % 5 == 0) as u8 * 3,
+            material: SurfaceCell::NO_MATERIAL,
         };
     }
     summary.cells_mut()[17] = SurfaceCell::EMPTY;

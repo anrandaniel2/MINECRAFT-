@@ -781,10 +781,16 @@ pub(crate) fn terrain_pass(
     {
         return Ok(());
     }
+    let gamma = crate::chunk::transparent::gamma_pass::opaque_gamma(
+        camera.hdr,
+        world
+            .get::<render_scene::EnhancedRendering>(view_entity)
+            .is_some(),
+    );
     let color = if occlusion.same_frame {
         Vec::new()
     } else {
-        vec![Some(scene_target.color_attachment(target, false))]
+        vec![Some(scene_target.color_attachment(target, gamma))]
     };
     {
         let mut pass = render_context.begin_tracked_render_pass(RenderPassDescriptor {
@@ -803,7 +809,7 @@ pub(crate) fn terrain_pass(
         {
             let Some(viewport) = crate::render_bounds::viewport(
                 &viewport,
-                crate::render_bounds::extent(scene_target.color_view(false)),
+                crate::render_bounds::extent(scene_target.color_view(gamma)),
             ) else {
                 return Ok(());
             };

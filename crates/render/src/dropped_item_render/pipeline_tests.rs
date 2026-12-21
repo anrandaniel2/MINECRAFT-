@@ -68,6 +68,9 @@ fn dropped_item_coverage_is_prewarmed_at_each_sample_count() {
                             hdr: false,
                             cull_back,
                             invert_culling,
+                            gamma: crate::chunk::transparent::gamma_pass::opaque_gamma(
+                                false, false,
+                            ),
                         },
                     )
                     .unwrap();

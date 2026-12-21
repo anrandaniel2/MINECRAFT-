@@ -14,6 +14,7 @@ fn full_tile() -> (TileKey, SummaryStore) {
         height: 64,
         rgb: [10, 200, 30],
         water_depth: 0,
+        material: SurfaceCell::NO_MATERIAL,
     });
     let encoded = summary.encode();
     let mut store = SummaryStore::new(usize::MAX);
@@ -245,6 +246,7 @@ fn incomplete_summaries_cannot_retire_visible_coverage() {
             height: 64,
             rgb: [80; 3],
             water_depth: 0,
+            material: SurfaceCell::NO_MATERIAL,
         });
         let mut store = SummaryStore::new(usize::MAX);
         for &column in &columns {
@@ -318,6 +320,7 @@ fn partial_coarsening_keeps_all_children_drawn() {
         height: 64,
         rgb: [80; 3],
         water_depth: 0,
+        material: SurfaceCell::NO_MATERIAL,
     });
     for empty in [false, true] {
         let mut tiles = FarTiles::default();

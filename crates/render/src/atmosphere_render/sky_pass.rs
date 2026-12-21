@@ -98,9 +98,14 @@ fn atmosphere(world: &World, query: ViewQuery<AtmosphereQuery>, mut context: Ren
         return;
     }
     let (camera, target, scene, depth, resolution) = query.into_inner();
+    let gamma = scene.is_some()
+        && crate::chunk::transparent::gamma_pass::opaque_gamma(
+            camera.hdr,
+            world.get::<render_scene::EnhancedRendering>(view).is_some(),
+        );
     let colour = scene.map_or_else(
         || target.get_color_attachment(),
-        |scene| scene.color_attachment(target, false),
+        |scene| scene.color_attachment(target, gamma),
     );
     let extent = crate::render_bounds::extent(colour.view);
     let viewport = Viewport::from_viewport_and_override(camera.viewport.as_ref(), resolution)

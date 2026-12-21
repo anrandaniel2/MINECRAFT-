@@ -661,7 +661,11 @@ fn native_leaf_colour(
     fog_amount: f32,
 ) -> vec3<f32> {
     let lit_gamma = ((texture_gamma * tint_gamma) * ao_face) * lightmap_gamma;
-    return tint_to_linear(vec4(mix(lit_gamma, fog_gamma, fog_amount), 1.0)).rgb;
+    let fogged = mix(lit_gamma, fog_gamma, fog_amount);
+    @if(NATIVE_GAMMA_BLEND)
+    return fogged;
+    @if(!NATIVE_GAMMA_BLEND)
+    return tint_to_linear(vec4(fogged, 1.0)).rgb;
 }
 
 // Cinnabar material masks of a face: glow RGB added after lighting, and the weight with which
@@ -715,8 +719,13 @@ fn native_masked_cube_colour(
     // Emissive texels skip the face shade and lightmap; glow adds after lighting, before fog.
     let lit_gamma = ((texture_gamma * masked_tint) * mix(ao_face, 1.0, masks.unlit))
         * mix(lightmap_gamma, vec3(1.0), masks.unlit) + masks.glow;
-    let colour = tint_to_linear(vec4(mix(lit_gamma, fog_gamma, fog_amount), 1.0)).rgb;
+    let fogged = mix(lit_gamma, fog_gamma, fog_amount);
     let alpha = select(texture.a, 1.0, overlay || material_uses_native_leaf_colour(flags));
+    @if(NATIVE_GAMMA_BLEND)
+    return vec4(fogged, alpha);
+    @if(!NATIVE_GAMMA_BLEND)
+    let colour = tint_to_linear(vec4(fogged, 1.0)).rgb;
+    @if(!NATIVE_GAMMA_BLEND)
     return vec4(colour, alpha);
 }
 

@@ -102,6 +102,7 @@ impl WorldStream {
                 floor_to_i32(camera_position[2]).div_euclid(16),
             ));
         }
+        self.reevaluate_vertical_window();
         let intake_deadline = self.poll_deadline;
         let workers_first = std::mem::replace(&mut self.worker_service_due, true);
         if !workers_first && !self.poll_intake(&mut report) {

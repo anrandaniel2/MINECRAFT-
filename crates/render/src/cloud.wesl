@@ -138,8 +138,10 @@ fn cloud_vertex(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
 
 @fragment
 fn cloud_fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    // Interpolate native gamma vertex colour first; Bevy's sRGB target performs
-    // the inverse transfer on write. Render-target blend-space parity is a
-    // separate gate, not an invented cloud fog/light pass.
+    // Interpolate native gamma vertex colour first. When the view admits it, the raw
+    // scene view stores the encoded colour directly, matching native gamma blending.
+    @if(NATIVE_GAMMA_BLEND)
+    return in.colour;
+    @if(!NATIVE_GAMMA_BLEND)
     return tint_to_linear(in.colour);
 }

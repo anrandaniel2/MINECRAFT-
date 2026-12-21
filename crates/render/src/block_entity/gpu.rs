@@ -619,6 +619,10 @@ fn queue_solid(
                     mode,
                     msaa: *msaa,
                     hdr: extracted_camera.hdr,
+                    gamma: crate::chunk::transparent::gamma_pass::opaque_gamma(
+                        extracted_camera.hdr,
+                        false,
+                    ),
                 },
             ) else {
                 continue;
@@ -785,6 +789,10 @@ fn queue_blended(
                 mode,
                 msaa: *msaa,
                 hdr: extracted_camera.hdr,
+                gamma: crate::chunk::transparent::gamma_pass::opaque_gamma(
+                    extracted_camera.hdr,
+                    false,
+                ),
             },
         ) else {
             continue;
@@ -804,6 +812,20 @@ fn queue_blended(
             },
         );
     }
+}
+
+/// Draw command ids of the blended block-entity layers, classified as native gamma.
+pub(crate) fn native_gamma_draws(
+    world: &World,
+) -> [Option<bevy::render::render_phase::DrawFunctionId>; 5] {
+    let functions = world.resource::<DrawFunctions<Transparent3d>>().read();
+    [
+        functions.get_id::<DrawOverlayCommands>(),
+        functions.get_id::<DrawOutlineCommands>(),
+        functions.get_id::<DrawCrackCommands>(),
+        functions.get_id::<DrawHighlightCommands>(),
+        functions.get_id::<DrawAdditiveCommands>(),
+    ]
 }
 
 type DrawSolidCommands = (

@@ -25,6 +25,8 @@ pub(super) struct BlockEntityPipelineKey {
     pub(super) mode: PipelineMode,
     pub(super) msaa: Msaa,
     pub(super) hdr: bool,
+    /// Opaque modes write gamma-encoded values through the raw scene view when admitted.
+    pub(super) gamma: bool,
 }
 
 impl FromWorld for BlockEntityPipeline {
@@ -153,9 +155,14 @@ impl Specializer<RenderPipeline> for BlockEntitySpecializer {
         let target = fragment.targets[0].as_mut().unwrap();
         target.format = if key.hdr {
             render_scene::SCENE_HDR_FORMAT
+        } else if key.gamma {
+            render_scene::SCENE_COLOR_FORMAT.remove_srgb_suffix()
         } else {
             render_scene::SCENE_COLOR_FORMAT
         };
+        if key.gamma {
+            fragment.shader_defs.push("NATIVE_GAMMA_BLEND".into());
+        }
         target.blend = match key.mode {
             PipelineMode::Solid | PipelineMode::Outline => None,
             PipelineMode::Portal => Some(BlendState {
@@ -213,6 +220,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for BlockEntityPipeline {
                     mode,
                     msaa: view.msaa,
                     hdr: view.hdr,
+                    gamma: crate::chunk::transparent::gamma_pass::opaque_gamma(view.hdr, false),
                 },
             )?);
         }

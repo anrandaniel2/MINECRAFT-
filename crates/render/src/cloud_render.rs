@@ -428,6 +428,8 @@ impl FromWorld for CloudPipeline {
 struct CloudPipelineKey {
     msaa: Msaa,
     hdr: bool,
+    /// Clouds blend in gamma; written raw whenever the transparent pass is admitted.
+    gamma: bool,
 }
 
 impl Specializer<RenderPipeline> for CloudPipelineSpecializer {
@@ -439,14 +441,17 @@ impl Specializer<RenderPipeline> for CloudPipelineSpecializer {
         descriptor: &mut RenderPipelineDescriptor,
     ) -> Result<Canonical<Self::Key>, BevyError> {
         descriptor.multisample.count = key.msaa.samples();
-        descriptor.fragment.as_mut().unwrap().targets[0]
-            .as_mut()
-            .unwrap()
-            .format = if key.hdr {
+        let fragment = descriptor.fragment.as_mut().unwrap();
+        fragment.targets[0].as_mut().unwrap().format = if key.hdr {
             render_scene::SCENE_HDR_FORMAT
+        } else if key.gamma {
+            render_scene::SCENE_COLOR_FORMAT.remove_srgb_suffix()
         } else {
             render_scene::SCENE_COLOR_FORMAT
         };
+        if key.gamma {
+            fragment.shader_defs.push("NATIVE_GAMMA_BLEND".into());
+        }
         Ok(key)
     }
 }
@@ -560,6 +565,10 @@ fn queue_clouds(
             CloudPipelineKey {
                 msaa: *msaa,
                 hdr: extracted_camera.hdr,
+                gamma: crate::chunk::transparent::gamma_pass::opaque_gamma(
+                    extracted_camera.hdr,
+                    false,
+                ),
             },
         ) else {
             continue;
@@ -599,6 +608,16 @@ fn cloud_bounds_center(viewport: CloudViewport, scroll_blocks: f32) -> [f32; 3] 
         (CLOUD_UNDERSIDE_Y + CLOUD_TOP_Y) * 0.5,
         center[1] as f32,
     ]
+}
+
+/// Draw command id of the cloud layer, classified with native gamma transparency.
+pub(crate) fn native_gamma_draw(
+    world: &World,
+) -> Option<bevy::render::render_phase::DrawFunctionId> {
+    world
+        .resource::<DrawFunctions<Transparent3d>>()
+        .read()
+        .get_id::<DrawCloudCommands>()
 }
 
 type DrawCloudCommands = crate::gpu_timing::GpuDrawSpan<
@@ -679,6 +698,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for CloudPipeline {
             CloudPipelineKey {
                 msaa: view.msaa,
                 hdr: view.hdr,
+                gamma: crate::chunk::transparent::gamma_pass::opaque_gamma(view.hdr, false),
             },
         )?);
         Ok(())

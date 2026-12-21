@@ -823,8 +823,7 @@ dy: vec2<f32>) -> vec4<f32> {
     }
     let lit_gamma = ((sampled_gamma.rgb * tint_gamma) * mix(in.native_ao_face, 1.0, unlit))
         * mix(point_lit_terrain_light_colour(in.native_light_levels, in.world_position), vec3(1.0), unlit) + glow;
-    let fog_gamma = tint_to_gamma(vec4(atmosphere.fog_color_start.rgb, 1.0)).rgb;
-    return vec4(mix(lit_gamma, fog_gamma, distance_fog_amount(in.world_position)), select(sampled_gamma.a, 1.0, overlay));
+    return vec4(mix(lit_gamma, atmosphere.fog_gamma.rgb, distance_fog_amount(in.world_position)), select(sampled_gamma.a, 1.0, overlay));
 }
 
 @if(!ENHANCED)
@@ -881,9 +880,11 @@ fn fragment(
     );
     @if(!OPAQUE_OVERDRAW && ENHANCED)
     return vec4(apply_distance_fog(shaded, in.world_position), output_alpha);
-    @if(!OPAQUE_OVERDRAW && !ENHANCED)
+    @if(!OPAQUE_OVERDRAW && !ENHANCED && NATIVE_GAMMA_BLEND)
+    return vec4(ordinary_world_model_gamma_colour(in, sampled, dx, dy).rgb, output_alpha);
+    @if(!OPAQUE_OVERDRAW && !ENHANCED && !NATIVE_GAMMA_BLEND)
     let colour = ordinary_world_model_colour(in, sampled, dx, dy);
-    @if(!OPAQUE_OVERDRAW && !ENHANCED)
+    @if(!OPAQUE_OVERDRAW && !ENHANCED && !NATIVE_GAMMA_BLEND)
     return vec4(colour.rgb, output_alpha);
 }
 

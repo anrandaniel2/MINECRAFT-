@@ -622,6 +622,8 @@ struct ItemPipelineKey {
     hdr: bool,
     cull_back: bool,
     invert_culling: bool,
+    /// Dropped items shade in gamma; written raw when the opaque pass is admitted.
+    gamma: bool,
 }
 
 impl Specializer<RenderPipeline> for ItemPipelineSpecializer {
@@ -640,14 +642,17 @@ impl Specializer<RenderPipeline> for ItemPipelineSpecializer {
         };
         descriptor.multisample.count = key.msaa.samples();
         crate::alpha_coverage::apply(descriptor, true);
-        descriptor.fragment.as_mut().unwrap().targets[0]
-            .as_mut()
-            .unwrap()
-            .format = if key.hdr {
+        let fragment = descriptor.fragment.as_mut().unwrap();
+        fragment.targets[0].as_mut().unwrap().format = if key.hdr {
             render_scene::SCENE_HDR_FORMAT
+        } else if key.gamma {
+            render_scene::SCENE_COLOR_FORMAT.remove_srgb_suffix()
         } else {
             render_scene::SCENE_COLOR_FORMAT
         };
+        if key.gamma {
+            fragment.shader_defs.push("NATIVE_GAMMA_BLEND".into());
+        }
         Ok(key)
     }
 }
@@ -752,6 +757,10 @@ fn queue_items(mut commands: Commands, mut params: QueueItemParams<'_, '_>) {
                 hdr: extracted_camera.hdr,
                 cull_back: false,
                 invert_culling: view.invert_culling,
+                gamma: crate::chunk::transparent::gamma_pass::opaque_gamma(
+                    extracted_camera.hdr,
+                    false,
+                ),
             },
         ) else {
             continue;
@@ -764,6 +773,10 @@ fn queue_items(mut commands: Commands, mut params: QueueItemParams<'_, '_>) {
                 hdr: extracted_camera.hdr,
                 cull_back: closed_item_culling(*msaa),
                 invert_culling: view.invert_culling,
+                gamma: crate::chunk::transparent::gamma_pass::opaque_gamma(
+                    extracted_camera.hdr,
+                    false,
+                ),
             },
         ) else {
             continue;
@@ -924,6 +937,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for ItemPipeline {
                         hdr: view.hdr,
                         cull_back,
                         invert_culling,
+                        gamma: crate::chunk::transparent::gamma_pass::opaque_gamma(view.hdr, false),
                     },
                 )?);
             }

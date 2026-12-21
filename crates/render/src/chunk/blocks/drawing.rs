@@ -152,13 +152,18 @@ pub(super) fn world_draw<const OVERLAY: bool>(
     else {
         return Ok(());
     };
+    let enhanced = world
+        .get::<render_scene::EnhancedRendering>(entity)
+        .is_some();
     for transparent in [false, true].into_iter().take(if OVERLAY { 2 } else { 1 }) {
-        let Some(color) = crate::scene_target::retained_color_attachment(
-            world,
-            entity,
-            target,
-            transparent && !camera.hdr,
-        ) else {
+        let gamma = if transparent {
+            !camera.hdr
+        } else {
+            crate::chunk::transparent::gamma_pass::opaque_gamma(camera.hdr, enhanced)
+        };
+        let Some(color) =
+            crate::scene_target::retained_color_attachment(world, entity, target, gamma)
+        else {
             return Ok(());
         };
         let colors = [Some(color)];

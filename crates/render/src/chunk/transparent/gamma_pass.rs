@@ -20,6 +20,14 @@ use bevy::{
 
 /// Encoded blending applies to ordinary LDR views at every sample count.
 pub(crate) fn admitted(hdr: bool, _msaa: Msaa, enhanced: bool) -> bool {
+    opaque_gamma(hdr, enhanced)
+}
+
+/// Whether a view's ordinary opaque pass may write gamma-encoded values through the raw
+/// scene view, skipping the shader transfer and the sRGB target encode. Vanilla terrain
+/// shading already operates in gamma space, so encoding only to decode again costs a
+/// transfer function per pixel.
+pub(crate) fn opaque_gamma(hdr: bool, enhanced: bool) -> bool {
     !(hdr || render_model::enhanced_rendering_enabled() && enhanced)
 }
 
@@ -207,10 +215,14 @@ pub(crate) fn gamma_transparent<const NAMETAGS_ONLY: bool, const AFTER_PACK: boo
 }
 
 /// Native transparent families output encoded colour and blend through the compatible UNORM view.
-fn native_draws(world: &World) -> [Option<DrawFunctionId>; 8] {
+fn native_draws(world: &World) -> [Option<DrawFunctionId>; 18] {
     use crate::chunk::transparent::mixed::DrawMixedTerrainCommands;
     let nametags = crate::nametag_render::draw_function(world);
     let primitives = crate::primitive_shapes::draw_function(world);
+    let particles = crate::particle_render::native_gamma_draws(world);
+    let block_entities = crate::block_entity::gpu::native_gamma_draws(world);
+    let cloud = crate::cloud_render::native_gamma_draw(world);
+    let weather = crate::weather_render::native_gamma_draw(world);
     let draws = world.resource::<DrawFunctions<Transparent3d>>().read();
     [
         Some(draws.id::<DrawTransparentLiquidCommands>()),
@@ -221,6 +233,16 @@ fn native_draws(world: &World) -> [Option<DrawFunctionId>; 8] {
         draws.get_id::<crate::actor_render::phase::DrawTransparentActorCommands>(),
         nametags,
         primitives,
+        particles[0],
+        particles[1],
+        particles[2],
+        block_entities[0],
+        block_entities[1],
+        block_entities[2],
+        block_entities[3],
+        block_entities[4],
+        cloud,
+        weather,
     ]
 }
 

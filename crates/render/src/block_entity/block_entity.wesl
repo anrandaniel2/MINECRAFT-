@@ -126,6 +126,9 @@ fn selection_line_vertex(@builtin(vertex_index) vertex_index: u32) -> SelectionL
 
 @fragment
 fn selection_line_fragment(input: SelectionLineOutput) -> @location(0) vec4<f32> {
+    @if(NATIVE_GAMMA_BLEND)
+    return vec4(tint_to_gamma(vec4(input.color.rgb, 1.0)).rgb, input.color.a);
+    @if(!NATIVE_GAMMA_BLEND)
     return input.color;
 }
 
@@ -152,9 +155,17 @@ fn block_entity_solid(input: VertexOutput) -> @location(0) vec4<f32> {
         // Native mob_head:entity_alphatest uses Fancy world-normal shading and
         // the shared lightmap, composed in gamma before the output transfer.
         let gamma = tint_to_gamma(texel).rgb * input.color.rgb * input.native_lighting;
-        return tint_to_linear(vec4(actor_distance_fog(gamma, input.world_position, view.world_position), coverage));
+        let fogged = actor_distance_fog(gamma, input.world_position, view.world_position);
+        @if(NATIVE_GAMMA_BLEND)
+        return vec4(fogged, coverage);
+        @if(!NATIVE_GAMMA_BLEND)
+        return tint_to_linear(vec4(fogged, coverage));
     }
-    return vec4(texel.rgb * input.color.rgb, coverage);
+    let colour = texel.rgb * input.color.rgb;
+    @if(NATIVE_GAMMA_BLEND)
+    return vec4(tint_to_gamma(vec4(colour, 1.0)).rgb, coverage);
+    @if(!NATIVE_GAMMA_BLEND)
+    return vec4(colour, coverage);
 }
 
 @fragment
@@ -164,7 +175,12 @@ fn block_entity_overlay(input: VertexOutput) -> @location(0) vec4<f32> {
     // Keep implicit derivatives out of the early-return branch.
     let uv_dx = dpdx(uv);
     let uv_dy = dpdy(uv);
-    if (input.uv.x < 0.0) { return input.color; }
+    if (input.uv.x < 0.0) {
+        @if(NATIVE_GAMMA_BLEND)
+        return vec4(tint_to_gamma(vec4(input.color.rgb, 1.0)).rgb, input.color.a);
+        @if(!NATIVE_GAMMA_BLEND)
+        return input.color;
+    }
     let texel = textureSampleGrad(atlas, atlas_sampler, uv, uv_dx, uv_dy);
     let alpha = texel.a * input.color.a;
     if (alpha < 0.02) {
@@ -174,26 +190,46 @@ fn block_entity_overlay(input: VertexOutput) -> @location(0) vec4<f32> {
         // Entity-lit translucent parts, such as conduit wind, compose with the shared
         // lightmap in gamma like the solid pass.
         let gamma = tint_to_gamma(texel).rgb * input.color.rgb * input.native_lighting;
-        return tint_to_linear(vec4(actor_distance_fog(gamma, input.world_position, view.world_position), alpha));
+        let fogged = actor_distance_fog(gamma, input.world_position, view.world_position);
+        @if(NATIVE_GAMMA_BLEND)
+        return vec4(fogged, alpha);
+        @if(!NATIVE_GAMMA_BLEND)
+        return tint_to_linear(vec4(fogged, alpha));
     }
-    return vec4(texel.rgb * input.color.rgb, alpha);
+    let colour = texel.rgb * input.color.rgb;
+    @if(NATIVE_GAMMA_BLEND)
+    return vec4(tint_to_gamma(vec4(colour, 1.0)).rgb, alpha);
+    @if(!NATIVE_GAMMA_BLEND)
+    return vec4(colour, alpha);
 }
 
 @fragment
 fn block_entity_additive(input: VertexOutput) -> @location(0) vec4<f32> {
     let gamma = input.color.rgb * input.native_lighting;
-    return tint_to_linear(vec4(actor_distance_fog(gamma, input.world_position, view.world_position), input.color.a));
+    let fogged = actor_distance_fog(gamma, input.world_position, view.world_position);
+    @if(NATIVE_GAMMA_BLEND)
+    return vec4(fogged, input.color.a);
+    @if(!NATIVE_GAMMA_BLEND)
+    return tint_to_linear(vec4(fogged, input.color.a));
 }
 
 @fragment
 fn block_entity_crack(input: VertexOutput) -> @location(0) vec4<f32> {
     let uv_dx = dpdx(input.uv);
     let uv_dy = dpdy(input.uv);
-    if (input.uv.x < 0.0) { return input.color; }
+    if (input.uv.x < 0.0) {
+        @if(NATIVE_GAMMA_BLEND)
+        return vec4(tint_to_gamma(vec4(input.color.rgb, 1.0)).rgb, input.color.a);
+        @if(!NATIVE_GAMMA_BLEND)
+        return input.color;
+    }
     let texel = textureSampleGrad(atlas, atlas_sampler, input.uv, uv_dx, uv_dy);
     if (texel.a < 0.02) {
         discard;
     }
+    @if(NATIVE_GAMMA_BLEND)
+    return vec4(tint_to_gamma(vec4(texel.rgb, 1.0)).rgb, 1.0);
+    @if(!NATIVE_GAMMA_BLEND)
     return vec4(texel.rgb, 1.0);
 }
 
@@ -244,9 +280,17 @@ fn portal_fragment(input: PortalOutput) -> @location(0) vec4<f32> {
     let color_uv_dx = dpdx(input.color_uv);
     let color_uv_dy = dpdy(input.color_uv);
     if (input.phase * 32.0 > 31.0) {
-        return vec4(portal.fog_color_start.rgb * input.fog, 1.0);
+        let base = portal.fog_color_start.rgb * input.fog;
+        @if(NATIVE_GAMMA_BLEND)
+        return vec4(tint_to_gamma(vec4(base, 1.0)).rgb, 1.0);
+        @if(!NATIVE_GAMMA_BLEND)
+        return vec4(base, 1.0);
     }
     let stars = textureSampleGrad(atlas, atlas_sampler, uv, uv_dx, uv_dy).rgb;
     let palette = textureSampleGrad(atlas, atlas_sampler, input.color_uv, color_uv_dx, color_uv_dy).rgb;
-    return vec4(stars * palette * (1.0 - input.phase) * (1.0 - input.fog), 0.0);
+    let lit = stars * palette * (1.0 - input.phase) * (1.0 - input.fog);
+    @if(NATIVE_GAMMA_BLEND)
+    return vec4(tint_to_gamma(vec4(lit, 1.0)).rgb, 0.0);
+    @if(!NATIVE_GAMMA_BLEND)
+    return vec4(lit, 0.0);
 }

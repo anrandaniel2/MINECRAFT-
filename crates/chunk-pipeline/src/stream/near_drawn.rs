@@ -111,6 +111,8 @@ impl WorldStream {
                     && (self.wants_mesh(*column) || self.column_is_delivered_air(*column))
             })
             .filter_map(|column| {
+                let has_sections = self.resident.column(column).next().is_some()
+                    || self.known_air.column(column).next().is_some();
                 let keys = self
                     .resident
                     .column(column)
@@ -128,7 +130,9 @@ impl WorldStream {
                     // would keep geometry on screen that the setting excluded.
                     .filter(|&(key, _)| self.admits_vertical_window(key))
                     .collect::<std::collections::HashMap<_, _>>();
-                (!keys.is_empty()).then_some((column, keys))
+                // A column whose sections all fell outside the window still owns the column:
+                // an empty request hides far terrain instead of letting it fill the gap.
+                (has_sections || !keys.is_empty()).then_some((column, keys))
             })
             .collect::<std::collections::HashMap<_, _>>();
         far_terrain::TerrainTarget {

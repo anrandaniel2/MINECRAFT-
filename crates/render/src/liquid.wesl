@@ -474,6 +474,8 @@ fn fragment_depth(in: VertexOutput, @builtin(front_facing) front_facing: bool) -
     );
     @if(ENHANCED)
     return vec4(apply_distance_fog(lit, in.world_position), 1.0);
-    @if(!ENHANCED)
+    @if(!ENHANCED && NATIVE_GAMMA_BLEND)
+    return vec4(native_liquid_colour(sampled.rgb, vec3(1.0), in), 1.0);
+    @if(!ENHANCED && !NATIVE_GAMMA_BLEND)
     return tint_to_linear(vec4(native_liquid_colour(sampled.rgb, vec3(1.0), in), 1.0));
 }

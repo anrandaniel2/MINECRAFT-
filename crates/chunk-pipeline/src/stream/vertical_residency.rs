@@ -13,7 +13,77 @@ use super::*;
 /// climbing or descending a few blocks does not re-request the sections just behind.
 pub const RESIDENCY_MARGIN_SECTIONS: i32 = 2;
 
+/// Columns a single poll may reconcile with the vertical window before yielding.
+const VERTICAL_RECONCILE_COLUMNS: usize = 32;
+/// Published sections a single poll may mark for removal or remeshing.
+const VERTICAL_RECONCILE_MARKS: usize = 64;
+
 impl WorldStream {
+    /// Reconciles published meshes with the vertical window after the window or the camera's
+    /// section changes: sections that left the window publish their removal, and sections that
+    /// return are meshed again. Without this sweep only sections dirtied for another reason
+    /// learned about the window, leaving every earlier mesh drawn.
+    pub(super) fn reevaluate_vertical_window(&mut self) {
+        if self.vertical_mesh_window == i32::MAX && self.vertical_hidden.is_empty() {
+            self.vertical_reconcile_active = false;
+            self.vertical_reconcile_for = None;
+            self.vertical_reconcile_cursor = None;
+            return;
+        }
+        let camera_section_y = floor_to_i32(self.last_camera_position[1]).div_euclid(16);
+        let scope = (self.vertical_mesh_window, camera_section_y);
+        if self.vertical_reconcile_for != Some(scope) {
+            // A moved window or camera starts one sweep; a running sweep restarts when the
+            // scope changes while it is still walking columns.
+            self.vertical_reconcile_active = true;
+            self.vertical_reconcile_cursor = None;
+            self.vertical_reconcile_for = Some(scope);
+        }
+        if !self.vertical_reconcile_active {
+            return;
+        }
+        let now = Instant::now();
+        let mut items = 0;
+        let mut marks = 0;
+        while !self.maintenance_should_yield(items) && items < VERTICAL_RECONCILE_COLUMNS {
+            let Some(column) = self.resident.next_column(self.vertical_reconcile_cursor) else {
+                self.vertical_reconcile_active = false;
+                self.vertical_reconcile_cursor = None;
+                return;
+            };
+            let keys: Vec<SubChunkKey> = self.resident.column(column).copied().collect();
+            let mut advance = true;
+            for key in keys {
+                let inside = self.admits_vertical_window(key);
+                let needs = if inside {
+                    self.vertical_hidden.contains(&key)
+                } else {
+                    !self.vertical_hidden.contains(&key)
+                        && self.applied_mesh_generations.contains_key(&key)
+                };
+                if !needs {
+                    continue;
+                }
+                if marks >= VERTICAL_RECONCILE_MARKS {
+                    advance = false;
+                    break;
+                }
+                if inside {
+                    self.vertical_hidden.remove(&key);
+                } else {
+                    self.vertical_hidden.insert(key);
+                }
+                self.mark_dirty_exact_ungated(key, now, false);
+                marks += 1;
+            }
+            if !advance {
+                return;
+            }
+            self.vertical_reconcile_cursor = Some(column);
+            items += 1;
+        }
+    }
+
     /// Drops block data below or above the vertical window and asks again for sections that
     /// came back inside it. Returns the number of sections this call dropped.
     pub fn maintain_vertical_residency(&mut self, budget: usize) -> usize {
@@ -107,6 +177,7 @@ impl WorldStream {
         };
         self.reconcile_block_crack_column(key.chunk());
         self.resident.remove(&key);
+        self.vertical_hidden.remove(&key);
         if removed.is_some() {
             self.refresh_block_entity_visuals_for_sub_chunk(key);
         }

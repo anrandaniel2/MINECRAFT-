@@ -236,7 +236,13 @@ pub(crate) fn late_cull(
         SectionSpan::claim(world, "late cull dispatch"),
         SectionSpan::claim(world, "late cull draws"),
     ];
-    let colour = scene_target.color_attachment(target, false);
+    let gamma = crate::chunk::transparent::gamma_pass::opaque_gamma(
+        camera.hdr,
+        world
+            .get::<render_scene::EnhancedRendering>(view_entity)
+            .is_some(),
+    );
+    let colour = scene_target.color_attachment(target, gamma);
     let raster_depth = crate::scene_sampling::view_depth(depth).clone();
     let depth = depth.get_attachment(StoreOp::Store);
     let timestamps = crate::gpu_timing::render_pass_timestamps(
@@ -254,7 +260,7 @@ pub(crate) fn late_cull(
             |viewport| {
                 crate::render_bounds::viewport(
                     &viewport,
-                    crate::render_bounds::extent(scene_target.color_view(false)),
+                    crate::render_bounds::extent(scene_target.color_view(gamma)),
                 )
             },
         );

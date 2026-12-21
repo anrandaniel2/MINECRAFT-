@@ -405,6 +405,8 @@ struct ParticlePipelineKey {
     msaa: Msaa,
     hdr: bool,
     material: ParticleMode,
+    /// Particles compose in gamma; written raw whenever the transparent pass is admitted.
+    gamma: bool,
 }
 
 impl Specializer<RenderPipeline> for ParticleSpecializer {
@@ -421,14 +423,18 @@ impl Specializer<RenderPipeline> for ParticleSpecializer {
             .as_mut()
             .unwrap()
             .depth_write_enabled = Some(key.material == ParticleMode::Opaque);
-        let target = descriptor.fragment.as_mut().unwrap().targets[0]
-            .as_mut()
-            .unwrap();
+        let fragment = descriptor.fragment.as_mut().unwrap();
+        let target = fragment.targets[0].as_mut().unwrap();
         target.format = if key.hdr {
             render_scene::SCENE_HDR_FORMAT
+        } else if key.gamma {
+            render_scene::SCENE_COLOR_FORMAT.remove_srgb_suffix()
         } else {
             render_scene::SCENE_COLOR_FORMAT
         };
+        if key.gamma {
+            fragment.shader_defs.push("NATIVE_GAMMA_BLEND".into());
+        }
         target.blend = match key.material {
             ParticleMode::Opaque => None,
             ParticleMode::Add => Some(BlendState {
@@ -560,6 +566,10 @@ fn queue_particles(
                     msaa: *msaa,
                     hdr: extracted_camera.hdr,
                     material,
+                    gamma: crate::chunk::transparent::gamma_pass::opaque_gamma(
+                        extracted_camera.hdr,
+                        false,
+                    ),
                 },
             ) else {
                 continue;
@@ -822,6 +832,18 @@ fn bound_merge_scratch<T>(scratch: &mut Vec<T>) {
     }
 }
 
+/// Draw command ids of the three particle modes, classified with native gamma transparency.
+pub(crate) fn native_gamma_draws(
+    world: &World,
+) -> [Option<bevy::render::render_phase::DrawFunctionId>; 3] {
+    let functions = world.resource::<DrawFunctions<Transparent3d>>().read();
+    [
+        functions.get_id::<DrawParticles<{ ParticleMode::Opaque as u8 }>>(),
+        functions.get_id::<DrawParticles<{ ParticleMode::Blend as u8 }>>(),
+        functions.get_id::<DrawParticles<{ ParticleMode::Add as u8 }>>(),
+    ]
+}
+
 type DrawParticles<const MATERIAL: u8> = crate::gpu_timing::GpuDrawSpan<
     { render_scene::RuntimeStage::GpuParticles as usize },
     (
@@ -908,6 +930,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for ParticlePipeline {
                     msaa: view.msaa,
                     hdr: view.hdr,
                     material,
+                    gamma: crate::chunk::transparent::gamma_pass::opaque_gamma(view.hdr, false),
                 },
             )?);
         }

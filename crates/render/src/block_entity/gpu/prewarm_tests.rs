@@ -21,6 +21,7 @@ fn first_block_selection_reuses_a_prewarmed_pipeline() {
                 mode: PipelineMode::Outline,
                 msaa,
                 hdr,
+                gamma: crate::chunk::transparent::gamma_pass::opaque_gamma(hdr, false),
             };
             let outline = pipeline.variants.specialize(cache, key).unwrap();
             assert!(
@@ -67,6 +68,7 @@ fn block_entity_coverage_is_prewarmed_only_for_solid_cutouts() {
                         mode,
                         msaa,
                         hdr: false,
+                        gamma: crate::chunk::transparent::gamma_pass::opaque_gamma(false, false),
                     },
                 )
                 .unwrap();

@@ -347,6 +347,8 @@ impl FromWorld for WeatherPipeline {
 struct WeatherPipelineKey {
     msaa: Msaa,
     hdr: bool,
+    /// Weather blends in gamma; written raw whenever the transparent pass is admitted.
+    gamma: bool,
 }
 
 impl Specializer<RenderPipeline> for WeatherPipelineSpecializer {
@@ -358,14 +360,17 @@ impl Specializer<RenderPipeline> for WeatherPipelineSpecializer {
         descriptor: &mut RenderPipelineDescriptor,
     ) -> Result<Canonical<Self::Key>, BevyError> {
         descriptor.multisample.count = key.msaa.samples();
-        descriptor.fragment.as_mut().unwrap().targets[0]
-            .as_mut()
-            .unwrap()
-            .format = if key.hdr {
+        let fragment = descriptor.fragment.as_mut().unwrap();
+        fragment.targets[0].as_mut().unwrap().format = if key.hdr {
             render_scene::SCENE_HDR_FORMAT
+        } else if key.gamma {
+            render_scene::SCENE_COLOR_FORMAT.remove_srgb_suffix()
         } else {
             render_scene::SCENE_COLOR_FORMAT
         };
+        if key.gamma {
+            fragment.shader_defs.push("NATIVE_GAMMA_BLEND".into());
+        }
         Ok(key)
     }
 }
@@ -470,6 +475,10 @@ fn queue_weather(
             WeatherPipelineKey {
                 msaa: *msaa,
                 hdr: extracted_camera.hdr,
+                gamma: crate::chunk::transparent::gamma_pass::opaque_gamma(
+                    extracted_camera.hdr,
+                    false,
+                ),
             },
         ) else {
             continue;
@@ -490,6 +499,16 @@ fn queue_weather(
             },
         );
     }
+}
+
+/// Draw command id of the weather layer, classified with native gamma transparency.
+pub(crate) fn native_gamma_draw(
+    world: &World,
+) -> Option<bevy::render::render_phase::DrawFunctionId> {
+    world
+        .resource::<DrawFunctions<Transparent3d>>()
+        .read()
+        .get_id::<DrawWeatherCommands>()
 }
 
 type DrawWeatherCommands = (
@@ -553,6 +572,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for WeatherPipeline {
             WeatherPipelineKey {
                 msaa: view.msaa,
                 hdr: view.hdr,
+                gamma: crate::chunk::transparent::gamma_pass::opaque_gamma(view.hdr, false),
             },
         )?);
         Ok(())

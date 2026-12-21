@@ -216,6 +216,18 @@ fn tint_domain_colour(index: u32, tint_kind: u32, material_flags: u32, world_pos
     return vec4(special_foliage_tint(tint, material_flags), 1.0);
 }
 
+// The gamma-domain colour of one tint, as the native gamma terrain product consumes it.
+fn tint_domain_colour_gamma(index: u32, tint_kind: u32, material_flags: u32, world_position: vec3<i32>) -> vec4<f32> {
+    if (tint_kind == 0x30u) {
+        // Biome water colours are stored encoded; gamma terrain uses the bytes directly.
+        let tint = safe_tint_index(index);
+        let packed = tint_water(tint);
+        let gamma = vec3(f32(packed & 255u), f32((packed >> 8u) & 255u), f32((packed >> 16u) & 255u)) / 255.0;
+        return vec4(gamma, tint_water_opacity(tint));
+    }
+    return tint_to_gamma(tint_domain_colour(index, tint_kind, material_flags, world_position));
+}
+
 fn special_foliage_tint(tint: u32, material_flags: u32) -> vec3<f32> {
     if ((material_flags & MATERIAL_SEASONAL_FOLIAGE) != 0u && (tint_flags(tint) & BIOME_SEASONAL_FOLIAGE) != 0u) {
         var species = SEASONAL_DEFAULT_CELL;
@@ -243,7 +255,7 @@ fn uniform_biome_tint_gamma(tint_kind: u32, material_flags: u32, record: u32) ->
     let tint = safe_tint_index(index);
     // Swamp grass varies with world-position noise even in a uniform biome.
     if (tint_kind == 0x10u && (tint_flags(tint) & BIOME_SWAMP_GRASS) != 0u) { return vec4(0.0); }
-    return vec4(tint_to_gamma(tint_domain_colour(tint, tint_kind, material_flags, vec3(0))).rgb, 1.0);
+    return vec4(tint_domain_colour_gamma(tint, tint_kind, material_flags, vec3(0)).rgb, 1.0);
 }
 
 // `blended_biome_tint_gamma` for every record except mixed ones, which return untinted.
@@ -252,7 +264,7 @@ fn positional_uniform_tint_gamma(tint_kind: u32, material_flags: u32, record: u3
     var index = 0u;
     if (biome_record_span_valid(record, BIOME_DESCRIPTOR_WORDS) && biome_descriptor_valid(biome_records[record])) { index = biome_records[record + 1u]; }
     if (index == 0xffffffffu) { return vec4(1.0); }
-    return tint_to_gamma(tint_domain_colour(index, tint_kind, material_flags, block_position));
+    return tint_domain_colour_gamma(index, tint_kind, material_flags, block_position);
 }
 
 // The last two position-independent gamma tints of one blend, keyed by their raw tint index.
@@ -273,7 +285,7 @@ struct GammaMemo {
 fn memo_tint_gamma(memo: ptr<function, GammaMemo>, index: u32, tint_kind: u32, material_flags: u32, world_position: vec3<i32>) -> vec4<f32> {
     if ((*memo).first_valid != 0u && (*memo).first_index == index) { return (*memo).first_gamma; }
     if ((*memo).second_valid != 0u && (*memo).second_index == index) { return (*memo).second_gamma; }
-    let gamma = tint_to_gamma(tint_domain_colour(index, tint_kind, material_flags, world_position));
+    let gamma = tint_domain_colour_gamma(index, tint_kind, material_flags, world_position);
     let positional = tint_kind == 0x10u && (tint_flags(safe_tint_index(index)) & BIOME_SWAMP_GRASS) != 0u;
     if (!positional) {
         (*memo).second_valid = (*memo).first_valid;
@@ -291,7 +303,7 @@ fn lattice_point_index(position: vec3<i32>) -> u32 {
     return (axis.x * BIOME_LATTICE_SIDE + axis.y) * BIOME_LATTICE_SIDE + axis.z;
 }
 
-fn blended_biome_tint(
+fn blended_biome_tint_gamma_domain(
     tint_kind: u32,
     material_flags: u32,
     record: u32,
@@ -303,27 +315,27 @@ fn blended_biome_tint(
     // past the horizon; unclamped, their lattice index reads unrelated words as sample counts.
     let coordinate = clamp(vec3<i32>(floor(local_position)), vec3(0), vec3(BIOME_QUERY_SIDE - 1));
     let block_position = coordinate + vec3<i32>(world_origin);
-    if (!biome_record_span_valid(record, BIOME_DESCRIPTOR_WORDS)) { return tint_domain_colour(0u, tint_kind, material_flags, block_position); }
-    if (!biome_descriptor_valid(biome_records[record])) { return tint_domain_colour(0u, tint_kind, material_flags, block_position); }
+    if (!biome_record_span_valid(record, BIOME_DESCRIPTOR_WORDS)) { return tint_domain_colour_gamma(0u, tint_kind, material_flags, block_position); }
+    if (!biome_descriptor_valid(biome_records[record])) { return tint_domain_colour_gamma(0u, tint_kind, material_flags, block_position); }
     let uniform_tint = biome_records[record + 1u];
     if (uniform_tint != 0xffffffffu) {
-        return tint_domain_colour(uniform_tint, tint_kind, material_flags, block_position);
+        return tint_domain_colour_gamma(uniform_tint, tint_kind, material_flags, block_position);
     }
     // Native seasonal foliage samples the block's biome directly, rather than
     // interpolating the ordinary foliage lattice.
     if ((material_flags & MATERIAL_SEASONAL_FOLIAGE) != 0u) {
         let tint = safe_tint_index(packed_biome_tint_index(record, coordinate));
         if ((tint_flags(tint) & BIOME_SEASONAL_FOLIAGE) != 0u) {
-            return tint_domain_colour(tint, tint_kind, material_flags, block_position);
+            return tint_domain_colour_gamma(tint, tint_kind, material_flags, block_position);
         }
     }
     let compact = biome_records[record] == BIOME_DESCRIPTOR_MAGIC;
     let point_words = select(BIOME_WIDE_POINT_WORDS, BIOME_POINT_WORDS, compact);
     let lattice_words = BIOME_LATTICE_SIDE * BIOME_LATTICE_SIDE * BIOME_LATTICE_SIDE * point_words;
-    if (!biome_record_span_valid(record, BIOME_DESCRIPTOR_WORDS + lattice_words)) { return tint_domain_colour(0u, tint_kind, material_flags, block_position); }
+    if (!biome_record_span_valid(record, BIOME_DESCRIPTOR_WORDS + lattice_words)) { return tint_domain_colour_gamma(0u, tint_kind, material_flags, block_position); }
     let base = (coordinate - vec3(BIOME_CACHE_ORIGIN)) / BIOME_LATTICE_STEP * BIOME_LATTICE_STEP + vec3(BIOME_CACHE_ORIGIN);
     let residue = vec3<u32>(coordinate - base + vec3(BIOME_RESIDUE_RADIUS));
-    if (any(residue >= vec3(BIOME_RESIDUE_SIDE))) { return tint_domain_colour(0u, tint_kind, material_flags, block_position); }
+    if (any(residue >= vec3(BIOME_RESIDUE_SIDE))) { return tint_domain_colour_gamma(0u, tint_kind, material_flags, block_position); }
     let stencil = query_stencil((residue.x * BIOME_RESIDUE_SIDE + residue.y) * BIOME_RESIDUE_SIDE + residue.z);
     let magnitude = vec3<u32>(abs(vec3<i32>(residue) - vec3(BIOME_RESIDUE_RADIUS)));
     let magnitude_side = u32(BIOME_RESIDUE_RADIUS) + 1u;
@@ -335,7 +347,7 @@ fn blended_biome_tint(
         let cell = (stencil[point / 4u] >> (point % 4u * 8u)) & 0xffu;
         let weight = biome_query_tables.weights[weights + point / 4u][point % 4u];
         let position = base + (vec3<i32>(vec3(cell / 9u, cell / 3u % 3u, cell % 3u)) - vec3(1)) * BIOME_LATTICE_STEP;
-        if (lattice_point_index(position) >= BIOME_LATTICE_SIDE * BIOME_LATTICE_SIDE * BIOME_LATTICE_SIDE) { return tint_domain_colour(0u, tint_kind, material_flags, block_position); }
+        if (lattice_point_index(position) >= BIOME_LATTICE_SIDE * BIOME_LATTICE_SIDE * BIOME_LATTICE_SIDE) { return tint_domain_colour_gamma(0u, tint_kind, material_flags, block_position); }
         let start = record + BIOME_DESCRIPTOR_WORDS + lattice_point_index(position) * point_words;
         var colour = vec4(0.0);
         let count = lattice_biome_count(start);
@@ -348,7 +360,7 @@ fn blended_biome_tint(
         sum += clamp(colour, vec4(0.0), vec4(1.0)) * weight;
         denominator += weight;
     }
-    return tint_to_linear(sum / denominator);
+    return sum / denominator;
 }
 
 // Legacy world leaf fragments compose in gamma space (native UNORM atlas and
@@ -360,7 +372,18 @@ fn blended_biome_tint_gamma(
     local_position: vec3<f32>,
     world_origin: vec3<f32>,
 ) -> vec4<f32> {
-    return tint_to_gamma(blended_biome_tint(tint_kind, material_flags, record, local_position, world_origin));
+    return blended_biome_tint_gamma_domain(tint_kind, material_flags, record, local_position, world_origin);
+}
+
+// Linear light callers consume the same blend through the transfer function.
+fn blended_biome_tint(
+    tint_kind: u32,
+    material_flags: u32,
+    record: u32,
+    local_position: vec3<f32>,
+    world_origin: vec3<f32>,
+) -> vec4<f32> {
+    return tint_to_linear(blended_biome_tint_gamma_domain(tint_kind, material_flags, record, local_position, world_origin));
 }
 
 // Vanilla uses float simplex coordinates and the 12-entry gradient order.

@@ -178,6 +178,10 @@ impl WorldStream {
             vertical_residency_cursor: None,
             vertical_residency_section_y: i32::MAX,
             vertical_evicted: BTreeSet::new(),
+            vertical_reconcile_cursor: None,
+            vertical_reconcile_active: false,
+            vertical_reconcile_for: None,
+            vertical_hidden: BTreeSet::new(),
             near_drawn: near_drawn::NearDrawn::default(),
             stats: WorldStreamStats::default(),
         }

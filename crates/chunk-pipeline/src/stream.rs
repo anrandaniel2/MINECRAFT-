@@ -509,6 +509,14 @@ pub struct WorldStream {
     vertical_residency_section_y: i32,
     /// Sections whose data was dropped and is owed back when the camera returns.
     vertical_evicted: BTreeSet<SubChunkKey>,
+    /// Cursor for the budgeted vertical window reconciliation sweep.
+    vertical_reconcile_cursor: Option<ChunkKey>,
+    /// Whether a vertical window reconciliation sweep is in progress.
+    vertical_reconcile_active: bool,
+    /// The (window, camera section) scope the last reconciliation sweep covered.
+    vertical_reconcile_for: Option<(i32, i32)>,
+    /// Sections whose near geometry the vertical window cleared; they remesh on return.
+    vertical_hidden: BTreeSet<SubChunkKey>,
     near_drawn: near_drawn::NearDrawn,
     stats: WorldStreamStats,
 }

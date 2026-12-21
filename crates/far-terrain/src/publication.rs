@@ -96,8 +96,10 @@ impl TerrainPublication {
             let requested = target.near.get(&column);
             let actual = |key: &SubChunkKey| live.get(key).or_else(|| self.empty.get(key));
             let complete = requested.is_some_and(|keys| {
-                !keys.is_empty()
-                    && keys.iter().all(|(key, generation)| {
+                // An empty request marks a column near terrain owns but draws none of (every
+                // section outside the vertical window), so far terrain must stay hidden.
+                keys.is_empty()
+                    || keys.iter().all(|(key, generation)| {
                         *generation != 0 && actual(key) == Some(generation)
                     })
             });

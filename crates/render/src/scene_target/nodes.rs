@@ -57,9 +57,16 @@ pub(crate) fn scene_opaque<const AFTER_PACK: bool>(
     if phases.is_none() && !draws_sky {
         return;
     }
+    let gamma = scene.is_some()
+        && crate::chunk::transparent::gamma_pass::opaque_gamma(
+            camera.hdr,
+            world
+                .get::<render_scene::EnhancedRendering>(entity)
+                .is_some(),
+        );
     let color = scene.map_or_else(
         || target.get_color_attachment(),
-        |scene| scene.color_attachment(target, false),
+        |scene| scene.color_attachment(target, gamma),
     );
     let depth = depth.get_attachment(StoreOp::Store);
     let viewport = Viewport::from_viewport_and_override(camera.viewport.as_ref(), resolution).map(

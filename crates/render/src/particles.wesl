@@ -73,5 +73,8 @@ fn particle_fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (colour.a < 0.01) {
         discard;
     }
+    @if(NATIVE_GAMMA_BLEND)
+    return colour;
+    @if(!NATIVE_GAMMA_BLEND)
     return tint_to_linear(colour);
 }

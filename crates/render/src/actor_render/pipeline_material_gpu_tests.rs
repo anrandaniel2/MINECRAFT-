@@ -516,7 +516,10 @@ fn always_passing_depth_materials_ignore_occluders_and_draw_after_opaque_geometr
             |define| matches!(define, ShaderDefVal::Bool(name, true) if name == "ACTOR_GAMMA_BLEND"),
         );
         let srgb = fragment.targets[0].as_ref().unwrap().format.is_srgb();
-        assert_eq!((gamma, srgb), (depth_always, !depth_always));
+        assert!(
+            gamma && !srgb,
+            "vanilla actor spans compose gamma through the raw view"
+        );
         let depth = descriptor.depth_stencil.unwrap();
         assert_eq!(depth.depth_write_enabled, Some(true));
         assert_eq!(
@@ -575,12 +578,16 @@ fn ordinary_dissolve_color_finishes_before_depth_writing_transparency() {
         !super::super::phase::sorted(material, &assets::entity::material::UNAUTHORED_RENDER_STATE),
         "an ordinary mask and color finish together before transparent terrain"
     );
+    let fragment = descriptor.fragment.unwrap();
     assert!(
-        descriptor.fragment.unwrap().targets[0]
-            .as_ref()
-            .unwrap()
-            .format
-            .is_srgb()
+        !fragment.targets[0].as_ref().unwrap().format.is_srgb(),
+        "opaque actor spans share the gamma-encoded scene view"
+    );
+    assert!(
+        fragment.shader_defs.iter().any(
+            |define| matches!(define, ShaderDefVal::Bool(name, true) if name == "ACTOR_GAMMA_BLEND")
+        ),
+        "the opaque actor span skips the linear transfer"
     );
 }
 

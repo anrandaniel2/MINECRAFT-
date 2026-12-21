@@ -429,8 +429,18 @@ impl Specializer<RenderPipeline> for AtmospherePipelineSpecializer {
         target.format = if key.hdr {
             render_scene::SCENE_HDR_FORMAT
         } else {
-            render_scene::SCENE_COLOR_FORMAT
+            // The sky already composites in gamma space; the raw view keeps the sRGB target
+            // round trip out of every sky pixel.
+            render_scene::SCENE_COLOR_FORMAT.remove_srgb_suffix()
         };
+        if !key.hdr {
+            descriptor
+                .fragment
+                .as_mut()
+                .unwrap()
+                .shader_defs
+                .push("NATIVE_GAMMA_BLEND".into());
+        }
         target.blend = if key.stars {
             Some(native_star_blend())
         } else if key.skybox {
