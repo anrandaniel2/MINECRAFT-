@@ -43,6 +43,7 @@ mod pipeline_warmup;
 #[path = "../src/render_bounds.rs"]
 mod render_bounds;
 #[path = "../src/render_scale.rs"]
+#[allow(dead_code, reason = "UI fixtures only use the default upscaler")]
 mod render_scale;
 #[path = "../src/scene_target.rs"]
 #[allow(

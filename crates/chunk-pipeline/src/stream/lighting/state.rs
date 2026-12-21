@@ -298,15 +298,6 @@ impl WorldStream {
             self.lighting.changed_cells.insert(key, cells);
         }
     }
-    pub(in crate::stream) fn remove_light_key(&mut self, key: SubChunkKey) {
-        if self.drop_light_key_for_halo(key) {
-            let marked = self.mark_mesh_dependents_of_sources(&[key], Instant::now());
-            self.stats.mesh_invalidations_from_removal = self
-                .stats
-                .mesh_invalidations_from_removal
-                .saturating_add(marked as u64);
-        }
-    }
     /// Forgets one source's light, reporting whether its halo still needs invalidating.
     ///
     /// Split out so a burst of removals can invalidate the union of their neighbourhoods once,

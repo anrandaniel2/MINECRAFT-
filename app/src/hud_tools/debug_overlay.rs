@@ -285,7 +285,7 @@ struct DebugContext<'w, 's> {
     ui_stats: Option<Res<'w, UiRenderStatsResource>>,
     camera_settings: Option<Res<'w, CameraSettingsAuthority>>,
     display: Option<Res<'w, crate::present_mode::DisplayRefresh>>,
-    dynamic_scale: Option<Res<'w, crate::camera::DynamicRenderScale>>,
+    dynamic_scale: Option<Res<'w, crate::camera::render_scale::DynamicRenderScale>>,
     profiler: Option<Res<'w, RuntimeStageProfiler>>,
     pacing: Option<Res<'w, render::FramePacing>>,
     focus: Option<Res<'w, client_state::CursorFocus>>,

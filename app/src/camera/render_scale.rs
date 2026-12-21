@@ -11,32 +11,44 @@ use bevy::{
 };
 use client_presentation::camera::FlyCamera;
 use client_state::{PlayerRuntime, RuntimeSettings};
+#[cfg(not(target_arch = "wasm32"))]
 use render::FramePacing;
 use render_scene::RuntimeStageProfiler;
 use std::time::Duration;
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::present_mode::DisplayRefresh;
 
 const MIN_RENDER_SCALE: f32 = ui::MIN_RENDER_SCALE_PERCENT as f32 / 100.0;
 
 /// Lowest fraction adaptive resolution may choose, keeping a 2304x1440 panel above 900x576.
+#[cfg(not(target_arch = "wasm32"))]
 const MIN_DYNAMIC_SCALE: f32 = 0.4;
 /// Fraction of the frame budget the GPU may occupy before the scale drops.
+#[cfg(not(target_arch = "wasm32"))]
 const DYNAMIC_BUDGET_FRACTION: f32 = 0.85;
 /// Fraction of the frame budget below which the scale may rise again.
+#[cfg(not(target_arch = "wasm32"))]
 const DYNAMIC_HEADROOM_FRACTION: f32 = 0.55;
 /// Seconds between downward adjustments.
+#[cfg(not(target_arch = "wasm32"))]
 const DYNAMIC_DROP_INTERVAL: f32 = 0.4;
 /// Seconds of low GPU time required before the scale rises.
+#[cfg(not(target_arch = "wasm32"))]
 const DYNAMIC_HEADROOM_HOLD: f32 = 1.5;
 /// Seconds between upward adjustments.
+#[cfg(not(target_arch = "wasm32"))]
 const DYNAMIC_RAISE_INTERVAL: f32 = 0.5;
 /// Frame intervals above this multiple mean the renderer missed a whole refresh.
+#[cfg(not(target_arch = "wasm32"))]
 const DYNAMIC_MISSED_REFRESH: f32 = 1.35;
 /// Frame intervals below this multiple leave room to raise the scale without timestamps.
+#[cfg(not(target_arch = "wasm32"))]
 const DYNAMIC_LOOSE_FRACTION: f32 = 0.75;
 /// Frame intervals longer than this are pauses and never feed the controller.
+#[cfg(not(target_arch = "wasm32"))]
 const DYNAMIC_MAX_SAMPLE_SECS: f32 = 0.2;
+#[cfg(not(target_arch = "wasm32"))]
 const DEFAULT_FRAME_SECS: f32 = 1.0 / 60.0;
 
 #[derive(Resource)]
@@ -56,6 +68,7 @@ impl Default for DynamicRenderScale {
 }
 
 /// Adaptive resolution state; the transform is pure so tests step it without a window.
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Resource)]
 struct DynamicResolution {
     enabled: bool,
@@ -72,6 +85,7 @@ struct DynamicResolution {
     headroom: f32,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl DynamicResolution {
     fn new(enabled: bool) -> Self {
         Self {
@@ -188,13 +202,16 @@ impl DynamicResolution {
 /// Resolves the saved setting during extraction while retaining a diagnostic override.
 pub(super) fn install(app: &mut App) {
     let scale = parse_scale(std::env::var("CINNABAR_RENDER_SCALE").ok().as_deref());
-    let mobile = cfg!(any(target_os = "android", target_os = "ios"));
-    let enabled = parse_flag(std::env::var("CINNABAR_DYNAMIC_RESOLUTION").ok().as_deref())
-        .unwrap_or(mobile)
-        && scale.is_none();
-    app.init_resource::<DynamicRenderScale>()
-        .insert_resource(DynamicResolution::new(enabled))
-        .add_systems(PostUpdate, update_dynamic_resolution);
+    app.init_resource::<DynamicRenderScale>();
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mobile = cfg!(any(target_os = "android", target_os = "ios"));
+        let enabled = parse_flag(std::env::var("CINNABAR_DYNAMIC_RESOLUTION").ok().as_deref())
+            .unwrap_or(mobile)
+            && scale.is_none();
+        app.insert_resource(DynamicResolution::new(enabled))
+            .add_systems(PostUpdate, update_dynamic_resolution);
+    }
     let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
         return;
     };
@@ -211,6 +228,7 @@ pub(super) fn install(app: &mut App) {
 }
 
 /// Parses an explicit boolean environment override; invalid values keep the platform default.
+#[cfg(not(target_arch = "wasm32"))]
 fn parse_flag(value: Option<&str>) -> Option<bool> {
     match value?.trim().to_ascii_lowercase().as_str() {
         "1" | "true" | "yes" | "on" => Some(true),
@@ -221,6 +239,7 @@ fn parse_flag(value: Option<&str>) -> Option<bool> {
 
 /// Drops the world resolution while the GPU exceeds its share of the display interval, and
 /// raises it back while there is clear headroom. Menus and a manual resolution keep their size.
+#[cfg(not(target_arch = "wasm32"))]
 #[allow(clippy::too_many_arguments)]
 fn update_dynamic_resolution(
     time: Option<Res<Time<Real>>>,

@@ -57,8 +57,8 @@ pub(crate) fn gpu_grid_texture_ref(
             .iter()
             .all(|size| size.is_power_of_two() && *size <= assets::MAX_TILE_SIZE)
     );
-    let sources = dimensions.map(|size| size.max(1).ilog2().saturating_sub(u32::from(grid)));
-    encode_page_shift(reference, sources, page_size) | (u32::from(grid) << TEXTURE_GRID_SHIFT)
+    let sources = dimensions.map(|size| (size >> grid).max(1));
+    gpu_texture_ref(reference, sources, page_size) | (u32::from(grid) << TEXTURE_GRID_SHIFT)
 }
 
 /// Writes `log2(page) - log2(source)` per axis, zero when the source fills the page.

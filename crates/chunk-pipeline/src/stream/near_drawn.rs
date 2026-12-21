@@ -18,6 +18,9 @@ enum Coverage {
 #[derive(Default)]
 pub struct TerrainPublicationCursor(std::sync::Arc<()>);
 
+/// Revisions whose change invalidates a terrain publication.
+pub type TerrainPublicationRevision = (u64, u64, u64, u64, usize, Option<i32>, (Option<i32>, i32));
+
 impl WorldStream {
     /// Identifies the stream and dimension visit independently of rendering feature toggles.
     pub fn terrain_publication_source(&self) -> ((u64, u64), u64, u64) {
@@ -71,9 +74,7 @@ impl WorldStream {
     }
 
     /// Changes when section requirements or near membership can change the render target.
-    pub fn terrain_publication_revision(
-        &self,
-    ) -> (u64, u64, u64, u64, usize, Option<i32>, (Option<i32>, i32)) {
+    pub fn terrain_publication_revision(&self) -> TerrainPublicationRevision {
         (
             self.revisions.next_revision,
             self.near_drawn.revision,

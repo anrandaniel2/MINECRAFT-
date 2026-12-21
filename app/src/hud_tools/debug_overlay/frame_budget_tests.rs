@@ -283,15 +283,15 @@ fn the_pacing_row_names_the_policy_the_pacer_applied() {
         precise: true,
         display_sync: true,
     }));
-    let rows = rows(&budget);
-    let pacing = row_with(&rows, "Pacing: ");
+    let capped = rows(&budget);
+    let pacing = row_with(&capped, "Pacing: ");
     assert!(pacing.contains("cap 60.0 Hz"), "{pacing}");
     assert!(pacing.contains("display sync"), "{pacing}");
     assert!(pacing.contains("precise"), "{pacing}");
 
     budget.set_pacing(Some(FramePacing::default()));
-    let rows = rows(&budget);
-    let pacing = row_with(&rows, "Pacing: ");
+    let uncapped = rows(&budget);
+    let pacing = row_with(&uncapped, "Pacing: ");
     assert!(pacing.contains("cap none"), "{pacing}");
     assert!(pacing.contains("free running"), "{pacing}");
 }

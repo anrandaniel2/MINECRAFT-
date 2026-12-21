@@ -204,7 +204,7 @@ fn record_transfer_send_error(fatal_error: &mut Option<String>, error: PacketSen
 mod tests;
 
 #[cfg(test)]
-mod tests {
+mod spawn_view_tests {
     use super::{SPAWN_VIEW_HOLD_MILLIS, holds_for_spawn_view};
 
     /// A server whose spawn view is still streaming holds entry, so the player arrives able to

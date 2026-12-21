@@ -16,7 +16,7 @@ pub use spans::{
 };
 use thread_cpu::ThreadCpuProfiler;
 
-use bevy::prelude::{Res, ResMut, Resource};
+use bevy::prelude::Resource;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(usize)]
@@ -841,8 +841,6 @@ impl RuntimeStageProfiler {
         })
     }
 }
-
-/// Records aggregate timing and an optional timestamped span together.
 
 /// Records a completed span in each enabled diagnostic consumer with its originating frame.
 fn record_elapsed(
