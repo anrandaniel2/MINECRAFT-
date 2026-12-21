@@ -885,7 +885,7 @@ fn bake(fixture: &Fixture, cache: &wgpu::Buffer) {
 #[test]
 fn memoised_blend_matches_per_sample_conversion() {
     const MEMO_CALL: &str = "memo_tint_gamma(&memo, tint, tint_kind, material_flags, position + vec3<i32>(world_origin))";
-    const PER_SAMPLE: &str = "tint_to_gamma(tint_domain_colour(tint, tint_kind, material_flags, position + vec3<i32>(world_origin)))";
+    const PER_SAMPLE: &str = "tint_domain_colour_gamma(tint, tint_kind, material_flags, position + vec3<i32>(world_origin))";
     let Some(gpu) = Gpu::for_fixture("memoised biome blend") else {
         return;
     };
@@ -894,7 +894,7 @@ fn memoised_blend_matches_per_sample_conversion() {
     ));
     let module = shader_source::standalone_prepared(&prepared, &[]);
     let start = module
-        .find("fn blended_biome_tint(")
+        .find("fn blended_biome_tint_gamma_domain(")
         .expect("shared blender");
     let end = start + module[start..].find("\n}\n").expect("blender body") + 3;
     let blender = &module[start..end];
@@ -905,7 +905,7 @@ fn memoised_blend_matches_per_sample_conversion() {
     );
     let reference = blender
         .replace(
-            "fn blended_biome_tint(",
+            "fn blended_biome_tint_gamma_domain(",
             "fn per_sample_blended_biome_tint(",
         )
         .replace(MEMO_CALL, PER_SAMPLE);
@@ -1016,7 +1016,7 @@ fn witness(@builtin(global_invocation_id) id: vec3<u32>) {
     let local = vec3<f32>(vec3(block / 256u, (block / 16u) % 16u, block % 16u)) + vec3(0.5);
     let origin = vec3(-320.0, 64.0, -480.0);
     let kind = fixture.y & 0x30u;
-    let memo = bitcast<vec4<u32>>(blended_biome_tint(kind, fixture.y, fixture.x, local, origin));
+    let memo = bitcast<vec4<u32>>(blended_biome_tint_gamma_domain(kind, fixture.y, fixture.x, local, origin));
     let reference = bitcast<vec4<u32>>(per_sample_blended_biome_tint(kind, fixture.y, fixture.x, local, origin));
     memo_results[id.x] = vec4(u32(any(memo != reference)), memo.x, reference.x, 1u);
 }
