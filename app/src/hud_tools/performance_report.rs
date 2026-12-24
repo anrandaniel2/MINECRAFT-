@@ -714,10 +714,10 @@ mod tests {
     #[test]
     fn published_debug_overlay_lines_are_copied_and_redacted() {
         let (mut app, copied) = report_app(None);
+        app.world_mut().insert_resource(UiPresentationResource(
+            client_ui::test_support::mini_engine_presentation(),
+        ));
         app.world_mut()
-            .insert_resource(UiPresentationResource(
-                client_ui::test_support::mini_engine_presentation(),
-            ))
             .resource_mut::<UiPresentationResource>()
             .set_debug_lines(Some(client_ui::ui_runtime::presentation::DebugLines {
                 left: vec![

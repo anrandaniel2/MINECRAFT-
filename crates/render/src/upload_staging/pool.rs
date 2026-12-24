@@ -223,7 +223,8 @@ impl Pool {
             return None;
         }
         // One snapshot replaces an atomic load and alignment division per slot per write.
-        self.cursors.resize(self.slots.len(), SlotCursor::UNAVAILABLE);
+        self.cursors
+            .resize(self.slots.len(), SlotCursor::UNAVAILABLE);
         for (cursor, slot) in self.cursors.iter_mut().zip(self.slots.iter()) {
             *cursor = SlotCursor::of(slot);
         }
@@ -301,7 +302,8 @@ impl Pool {
             self.slots.push(slot);
             self.stats.grown_slots += 1;
         }
-        self.cursors.resize(self.slots.len(), SlotCursor::UNAVAILABLE);
+        self.cursors
+            .resize(self.slots.len(), SlotCursor::UNAVAILABLE);
     }
 
     /// Reports pending command work without creating an encoder for an empty frame.
