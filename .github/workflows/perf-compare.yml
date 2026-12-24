@@ -1,8 +1,10 @@
 name: Perf compare (before/after)
 
 # Measures the release CPU bench suite (chunk-pipeline, meshing, world) at two revisions on
-# this one runner and compares Criterion medians. Dispatch on the branch whose tip is the
-# "after" side; "before" defaults to the base commit the perf work branched from.
+# this one runner and compares Criterion medians. Push-triggered runs require the
+# [perf-compare] tag in the head commit message (workflow-dispatch tokens may lack
+# dispatch permission, while push workflows run from the pushed branch). Results are
+# committed back to the branch under benchmarks/perf-overhaul/gh/ by the runner.
 on:
   push:
     branches: ["arena/**"]
@@ -18,7 +20,7 @@ on:
         default: ""
 
 permissions:
-  contents: read
+  contents: write
 
 env:
   CARGO_INCREMENTAL: "0"
@@ -27,41 +29,50 @@ env:
 jobs:
   compare:
     name: Before/after CPU benchmarks
-    # Push runs only for commits tagged [perf-compare] (dispatch tokens may lack
-    # workflow-dispatch permission, while push workflows run from the branch).
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[perf-compare]')
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@v6
         with:
-          persist-credentials: false
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@1.99.0
       - name: Measure both revisions on this runner
+        id: measure
+        continue-on-error: true
         env:
-          BEFORE_SHA: ${{ inputs.before_sha }}
+          BEFORE_SHA: ${{ inputs.before_sha || 'd267428bde01a467631ff651eab7c10c182478bc' }}
           AFTER_SHA: ${{ inputs.after_sha || github.sha }}
         run: |
-          set -euo pipefail
+          set -uo pipefail
           PERF_ROOT="$RUNNER_TEMP/perf-compare"
-          mkdir -p "$PERF_ROOT"
+          mkdir -p "$PERF_ROOT/logs"
           echo "PERF_ROOT=$PERF_ROOT" >> "$GITHUB_ENV"
+          : > "$PERF_ROOT/failures.txt"
+          measure() {
+            pkg="$1"; bench="$2"; features="$3"
+            out="$PERF_ROOT/$side/$pkg-$bench"
+            log="$PERF_ROOT/logs/$side-$pkg-$bench.log"
+            mkdir -p "$out"
+            cmd=(cargo bench --locked --profile release --no-default-features -p "$pkg" --bench "$bench")
+            if [ -n "$features" ]; then cmd+=(--features "$features"); fi
+            cmd+=(-- --sample-size 50 --noplot)
+            echo "===== $side $pkg/$bench: ${cmd[*]}"
+            CRITERION_HOME="$out" "${cmd[@]}" > "$log" 2>&1
+            rc=$?
+            tail -5 "$log"
+            if [ "$rc" -ne 0 ]; then
+              echo "$side $pkg/$bench rc=$rc" >> "$PERF_ROOT/failures.txt"
+            fi
+          }
           run_suite() {
             side="$1"; sha="$2"
-            echo "===== $side @ $sha ====="
-            git checkout -f "$sha"
+            echo "===== suite $side @ $sha ====="
+            if ! git checkout -f "$sha"; then
+              echo "$side checkout $sha FAILED" >> "$PERF_ROOT/failures.txt"
+              return
+            fi
             git rev-parse HEAD
-            measure() {
-              pkg="$1"; bench="$2"; features="$3"
-              out="$PERF_ROOT/$side/$pkg-$bench"
-              mkdir -p "$out"
-              cmd=(cargo bench --locked --profile release --no-default-features -p "$pkg" --bench "$bench")
-              if [ -n "$features" ]; then cmd+=(--features "$features"); fi
-              cmd+=(-- --sample-size 50 --noplot)
-              echo "+ ${cmd[*]}"
-              CRITERION_HOME="$out" "${cmd[@]}"
-            }
             measure chunk-pipeline chunk_costs "runtime-profile,benchmark-support"
             measure chunk-pipeline flight_costs "runtime-profile,benchmark-support"
             measure meshing chunk_costs ""
@@ -71,9 +82,14 @@ jobs:
           }
           run_suite before "$BEFORE_SHA"
           run_suite after "$AFTER_SHA"
-      - name: Compare medians
+          echo "measure step done"
+      - name: Compare medians and publish results to the branch
         if: ${{ !cancelled() }}
+        env:
+          BEFORE_SHA: ${{ inputs.before_sha || 'd267428bde01a467631ff651eab7c10c182478bc' }}
+          AFTER_SHA: ${{ inputs.after_sha || github.sha }}
         run: |
+          set -uo pipefail
           python3 - "$PERF_ROOT" <<'PY'
           import json, math, os, sys
           from pathlib import Path
@@ -82,43 +98,64 @@ jobs:
               found = {}
               for est in sorted(root.glob(f"{side}/**/new/estimates.json")):
                   bench_json = json.loads(est.with_name("benchmark.json").read_text())
-                  key = bench_json["full_id"]
                   median = json.loads(est.read_text())["median"]["point_estimate"]
-                  if not (isinstance(median, (int, float)) and math.isfinite(median) and median > 0):
-                      continue
-                  if key in found:
-                      print(f"warning: duplicate {side} case {key}", file=sys.stderr)
-                  found[key] = median
+                  if isinstance(median, (int, float)) and math.isfinite(median) and median > 0:
+                      found[bench_json["full_id"]] = median
               return found
           before, after = read("before"), read("after")
-          lines = [
-              "## Before/after CPU benchmarks (same runner, Criterion medians, 50 samples)",
+          out = [
+              "# Perf compare (automated, same runner)",
               "",
-              "Negative change = faster after. flight_costs medians are nanoseconds of stream "
-              "work per simulated 240 Hz frame step; the derived column is the stream-throughput "
-              "cap that implies (1e9 / ns), not a displayed frame rate.",
+              f"- before: `{os.environ.get('BEFORE_SHA', '')}` ({len(before)} cases)",
+              f"- after: `{os.environ.get('AFTER_SHA', '')}` ({len(after)} cases)",
               "",
-              "| Benchmark | Before (ns) | After (ns) | Change | Derived fps cap before -> after |",
-              "|---|---:|---:|---:|---:|",
           ]
-          for key in sorted(before.keys() & after.keys()):
-              b, a = before[key], after[key]
-              derived = ""
-              if "flight" in key:
-                  derived = f"{1e9 / b:,.0f} -> {1e9 / a:,.0f}"
-              lines.append(f"| {key} | {b:,.0f} | {a:,.0f} | {(a / b - 1) * 100:+.2f}% | {derived} |")
-          missing = sorted(before.keys() ^ after.keys())
-          if missing:
-              lines += ["", "Cases present on only one side (excluded):"]
-              lines += [f"- {m} (before={before.get(m)}, after={after.get(m)})" for m in missing]
+          failures_path = root / "failures.txt"
+          failures = failures_path.read_text().strip() if failures_path.is_file() else ""
+          if failures:
+              out += ["## Bench failures", "", "```", failures, "```", ""]
           both = sorted(before.keys() & after.keys())
           if both:
+              out += [
+                  "Medians are nanoseconds per iteration (Criterion, 50 samples). "
+                  "Negative change = faster after. flight_costs medians are stream-work "
+                  "nanoseconds per simulated 240 Hz frame step; derived fps cap = 1e9/ns "
+                  "(stream throughput ceiling, not a displayed frame rate).",
+                  "",
+                  "| Benchmark | Before (ns) | After (ns) | Change | Derived fps cap before -> after |",
+                  "|---|---:|---:|---:|---:|",
+              ]
+              for key in both:
+                  b, a = before[key], after[key]
+                  derived = f"{1e9 / b:,.0f} -> {1e9 / a:,.0f}" if "flight" in key else ""
+                  out.append(f"| {key} | {b:,.0f} | {a:,.0f} | {(a / b - 1) * 100:+.2f}% | {derived} |")
               geo = math.expm1(sum(math.log(after[k] / before[k]) for k in both) / len(both)) * 100
-              lines += ["", f"Geomean change across {len(both)} common cases: {geo:+.2f}%"]
-          text = "\n".join(lines) + "\n"
-          Path(os.environ["PERF_ROOT"], "comparison.md").write_text(text)
-          print(text)
+              out += ["", f"Geomean change across {len(both)} common cases: {geo:+.2f}%", ""]
+          only = sorted(before.keys() ^ after.keys())
+          if only:
+              out += ["Cases present on only one side (excluded):", ""]
+              out += [f"- {m} (before={before.get(m)}, after={after.get(m)})" for m in only]
+              out.append("")
+          logs = root / "logs"
+          if logs.is_dir():
+              for log in sorted(logs.glob("*.log")):
+                  lines = log.read_text(errors="ignore").splitlines()[-40:]
+                  out += [f"## Log tail: {log.name}", "", "```text", *lines, "```", ""]
+          dest_dir = Path("benchmarks/perf-overhaul/gh")
+          dest_dir.mkdir(parents=True, exist_ok=True)
+          dest = dest_dir / f"{os.environ.get('AFTER_SHA', 'after')[:12]}-{os.environ.get('GITHUB_RUN_ID', 'run')}.md"
+          dest.write_text("\n".join(out) + "\n")
+          print(dest)
           PY
+          git config user.name "perf-compare bot"
+          git config user.email "perf-compare@users.noreply.github.com"
+          git add benchmarks/perf-overhaul/gh
+          if git diff --cached --quiet; then
+            echo "no results file to publish"
+          else
+            git commit -m "perf-compare results (automated)"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
       - name: Upload results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
