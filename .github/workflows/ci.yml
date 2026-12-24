@@ -922,16 +922,18 @@ jobs:
             "$@" > "/tmp/probe/$name.log" 2>&1
             echo "$name exit=$?"
           }
-          run_check clippy-ws cargo clippy --workspace --all-targets --locked -- -D warnings
-          run_check clippy-reports cargo clippy -p cinnabar --features reports --tests --locked -- -D warnings
-          run_check build-tests cargo nextest run --workspace --locked --no-run
-          run_check dev-control cargo test -p cinnabar --features developer-control --lib --locked -- developer_control
+          run_check diagnostics cargo test -p diagnostics --lib --locked
+          run_check render-motion cargo test -p render --lib --locked motion
+          run_check render-pool cargo test -p render --lib --locked upload_staging
+          run_check render-gpu cargo test -p render --lib --locked chunk::gpu
+          run_check app-report cargo test -p cinnabar --lib --locked performance_report
+          run_check ui-touch cargo test -p client-ui --lib --locked touch_controls
           {
             echo "Compile probe on $GITHUB_SHA"
             for f in /tmp/probe/*.log; do
               echo "## $(basename "$f" .log)"
               echo '```text'
-              grep -n -B 2 -A 6 -E '^error|^failures:|FAILED|test result:' "$f" | head -c 14000
+              grep -n -E '^error|^failures:|FAILED|test result:' "$f" | head -c 14000
               echo
               echo '```'
             done
