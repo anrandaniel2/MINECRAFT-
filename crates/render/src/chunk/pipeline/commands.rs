@@ -134,6 +134,19 @@ pub(in crate::chunk) fn upload_indirect_commands_if_changed(
     render_queue: &RenderQueue,
     commands: &[DrawIndexedIndirectArgs],
 ) -> Result<u64, crate::gpu_allocation::TerrainWriteError> {
+    upload_indirect_commands_with_staging(arena, render_device, render_queue, None, commands)
+}
+
+/// Stages the frame's indirect commands through the retained terrain pool when present, so
+/// camera motion does not allocate fresh queue staging for both buffers every frame.
+#[track_caller]
+pub(in crate::chunk) fn upload_indirect_commands_with_staging(
+    arena: &mut ChunkGpuArena,
+    render_device: &RenderDevice,
+    render_queue: &RenderQueue,
+    staging: Option<&crate::upload_staging::TerrainUploadStaging>,
+    commands: &[DrawIndexedIndirectArgs],
+) -> Result<u64, crate::gpu_allocation::TerrainWriteError> {
     if !reserve_indirect_commands(arena, render_device, commands.len()) {
         return Err(crate::gpu_allocation::TerrainWriteError);
     }
@@ -153,21 +166,26 @@ pub(in crate::chunk) fn upload_indirect_commands_if_changed(
         .zip(commands)
         .map(|(draw, command)| offset_args(draw, bytemuck::cast(*command)))
         .unzip();
+    let site = std::panic::Location::caller();
+    let writes: [crate::upload_staging::BufferWrite<'_>; 2] = [
+        (&arena.indirect_buffer, 0, bytemuck::cast_slice(&args)),
+        (&arena.indirect_offset_buffer, 0, bytemuck::cast_slice(&offsets)),
+    ];
     crate::gpu_allocation::terrain_write(
         render_device,
         "terrain indirect upload",
         written,
-        || {
-            render_queue.profiled_write_buffer(
-                &arena.indirect_buffer,
-                0,
-                bytemuck::cast_slice(&args),
-            );
-            render_queue.profiled_write_buffer(
-                &arena.indirect_offset_buffer,
-                0,
-                bytemuck::cast_slice(&offsets),
-            );
+        || match staging {
+            Some(staging) => staging.write_batch_or(render_device, render_queue, &writes, |rest| {
+                for &(buffer, offset, bytes) in rest {
+                    render_queue.profiled_write_buffer_at(buffer, offset, bytes, site);
+                }
+            }),
+            None => {
+                for &(buffer, offset, bytes) in &writes {
+                    render_queue.profiled_write_buffer_at(buffer, offset, bytes, site);
+                }
+            }
         },
     )?;
     #[cfg(feature = "tracy")]

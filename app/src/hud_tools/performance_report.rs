@@ -1,6 +1,6 @@
 //! Samples the client for the performance report and copies it to the clipboard.
 
-use super::debug_overlay::top_gpu_passes;
+use super::debug_overlay::{gpu_line, top_gpu_passes};
 use crate::camera::dynamic_resolution;
 use bevy::{prelude::*, time::Real, window::PrimaryWindow};
 use client_shell::{
@@ -82,10 +82,160 @@ fn sample(world: &mut World) -> PerformanceReport {
         hardware: hardware(world),
         display: display(world),
         settings: settings(world),
+        overlay: overlay(world),
         recent: world
             .get_resource::<RuntimeStageProfiler>()
             .and_then(recent),
     }
+}
+
+/// Copies the F3 diagnostic counters: the published overlay when it is open, or the same
+/// world, simulation, queue and renderer counters sampled directly when it is hidden.
+fn overlay(world: &World) -> Vec<String> {
+    if let Some(lines) = world
+        .get_resource::<UiPresentationResource>()
+        .and_then(|presentation| presentation.debug_lines())
+    {
+        let published: Vec<String> = lines
+            .left
+            .iter()
+            .chain(&lines.right)
+            .filter(|line| !line.is_empty())
+            .cloned()
+            .collect();
+        if !published.is_empty() {
+            return published;
+        }
+    }
+    live_diagnostics(world)
+}
+
+/// Reads the same counters `DebugContext::append_world` and `append_client` show on F3.
+fn live_diagnostics(world: &World) -> Vec<String> {
+    let mut lines = Vec::new();
+    if let Some(error) = world
+        .get_resource::<session_world::FatalError>()
+        .and_then(|error| error.0.as_deref())
+    {
+        lines.push(format!("Session error: {error}"));
+    }
+    let mut gpu = String::new();
+    if world
+        .get_resource::<RuntimeStageProfiler>()
+        .and_then(RuntimeStageProfiler::latest_pass_frame)
+        .is_some_and(|frame| gpu_line(&frame, &mut gpu))
+    {
+        lines.push(gpu);
+    }
+    if let Some(stream) = world
+        .get_resource::<session_world::ClientWorld>()
+        .and_then(|client| client.stream())
+    {
+        let stats = stream.stats();
+        let dimension = stream.current_dimension();
+        lines.push(format!(
+            "Dimension: {} ({dimension})",
+            match dimension {
+                0 => "Overworld",
+                1 => "Nether",
+                2 => "The End",
+                _ => "Custom",
+            }
+        ));
+        if let Some(visibility) = world.get_resource::<CaveVisibilityCache>() {
+            lines.push(format!(
+                "Sections: {} cave-visible / {} meshed / {} resident",
+                visibility.visible_rendered,
+                visibility.rendered.len(),
+                stats.resident_sub_chunks
+            ));
+        } else {
+            lines.push(format!(
+                "Sections: {} resident",
+                stats.resident_sub_chunks
+            ));
+        }
+        lines.push(format!(
+            "View distance: {} chunks | publisher: {}",
+            optional_i32(stats.received_radius_chunks),
+            optional_i32(stats.publisher_radius_chunks)
+        ));
+        lines.push(format!(
+            "Entities: {} tracked",
+            stream.authority().actor_count()
+        ));
+        lines.push(format!(
+            "Decode: {} queued / {} running / {} ready",
+            stats.queued_decode_jobs, stats.in_flight_decode_jobs, stats.completed_decode_results
+        ));
+        lines.push(format!(
+            "Mesh: {} queued / {} running | light: {} / {}",
+            stats.pending_mesh_jobs,
+            stats.in_flight_mesh_jobs,
+            stats.pending_light_jobs,
+            stats.in_flight_light_jobs
+        ));
+        lines.push(format!(
+            "Chunk requests: {} queued / {} waiting / {} retries",
+            stream.pending_request_count(),
+            stats.awaiting_sub_chunk_responses,
+            stats.pending_retry_requests
+        ));
+        lines.push(format!(
+            "Errors: {} network / {} decode / {} normalized",
+            world
+                .get_resource::<session_world::ClientWorld>()
+                .map_or(0, |client| client.connection.decode_errors),
+            stats.decode_errors,
+            stats.normalization_errors
+        ));
+        lines.push(format!(
+            "Peak worker ms: decode {:.2} / mesh {:.2}",
+            stats.max_decode_duration.as_secs_f64() * 1_000.0,
+            stats.max_mesh_duration.as_secs_f64() * 1_000.0
+        ));
+        lines.push(format!(
+            "Peak light {:.2} ms / remesh {:.2} ms",
+            stats.max_light_duration.as_secs_f64() * 1_000.0,
+            stats.max_remesh_latency.as_secs_f64() * 1_000.0
+        ));
+    } else {
+        lines.push("World: disconnected".into());
+    }
+    if let Some(queue) = world.get_resource::<ChunkRenderQueue>() {
+        lines.push(format!(
+            "GPU uploads: {} pending ({:.2} MiB)",
+            queue.pending_len(),
+            mib(queue.pending_bytes())
+        ));
+        lines.push(format!(
+            "Terrain upload total: {:.2} MiB",
+            mib(queue.gpu_upload_bytes())
+        ));
+    }
+    if let Some(ui) = world.get_resource::<UiRenderStatsResource>().map(|ui| ui.snapshot()) {
+        lines.push(format!(
+            "UI: {} draws / {} vertices ({:.2} MiB GPU)",
+            ui.draw_calls,
+            ui.drawn_vertices,
+            mib(ui.retained_gpu_bytes)
+        ));
+    }
+    if let Some(client) = world.get_resource::<session_world::ClientWorld>() {
+        lines.push(format!(
+            "Missing block visuals: {}",
+            client.missing_asset_count()
+        ));
+    }
+    lines
+}
+
+fn optional_i32(value: Option<i32>) -> String {
+    value.map_or_else(|| "unavailable".to_owned(), |value| value.to_string())
+}
+
+fn mib(bytes: u64) -> f64 {
+    bytes as f64 / (1024.0 * 1024.0)
 }
 
 fn hardware(world: &World) -> Hardware {
@@ -562,6 +712,30 @@ mod tests {
         ] {
             assert!(text.contains(expected), "missing {expected:?} in:\n{text}");
         }
+    }
+
+    #[test]
+    fn published_debug_overlay_lines_are_copied_and_redacted() {
+        let (mut app, copied) = report_app(None);
+        app.world_mut()
+            .resource_mut::<UiRuntimeResource>()
+            .set_debug_lines(Some(client_ui::ui_runtime::presentation::DebugLines {
+                left: vec![
+                    "Mesh: 2 queued / 4 running | light: 0 / 1".into(),
+                    "Session error: play.example.net:19132".into(),
+                ],
+                right: vec!["GPU uploads: 1 pending (0.25 MiB)".into()],
+            }));
+        app.world_mut().resource_mut::<ReportRequest>().0 = true;
+        app.update();
+        app.update();
+        let text = copied.lock().unwrap();
+        assert_eq!(text.len(), 1);
+        assert!(text[0].contains("[Diagnostic counters]\n"));
+        assert!(text[0].contains("Mesh: 2 queued / 4 running | light: 0 / 1\n"));
+        assert!(text[0].contains("GPU uploads: 1 pending (0.25 MiB)\n"));
+        assert!(!text[0].contains("example.net"), "{}", text[0]);
+        assert!(!text[0].contains("19132"), "{}", text[0]);
     }
 
     #[test]

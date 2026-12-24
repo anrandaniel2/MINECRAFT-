@@ -194,6 +194,7 @@ pub(crate) fn drive_gameplay_touch_targets(
     mut targets: ResMut<SemanticTouchTargets>,
     player: Option<ResMut<client_state::PlayerRuntime>>,
     mut menu: Option<ResMut<MenuRuntime>>,
+    mut report: Option<ResMut<crate::hud_tools::ReportRequest>>,
     presentation: Option<ResMut<UiPresentationResource>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut state: Local<TouchControlState>,
@@ -290,6 +291,12 @@ pub(crate) fn drive_gameplay_touch_targets(
                 }
                 touch::EMOTE => {
                     ui.emotes_mut().open();
+                    presentation.close_touch_utilities();
+                }
+                touch::COPY_DIAGNOSTICS => {
+                    if let Some(report) = report.as_deref_mut() {
+                        report.0 = true;
+                    }
                     presentation.close_touch_utilities();
                 }
                 _ => {

@@ -6,6 +6,8 @@ mod performance_report;
 mod screenshot;
 mod world_thumbnail;
 
+pub(crate) use performance_report::ReportRequest;
+
 #[cfg(all(test, feature = "developer-control"))]
 pub(crate) use screenshot::configure_frame_capture;
 #[cfg(feature = "developer-control")]

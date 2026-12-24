@@ -157,7 +157,7 @@ pub(crate) fn prepare(
     hdr: bool,
     enhanced: bool,
     device: &RenderDevice,
-    queue: &RenderQueue,
+    uploads: &crate::upload_staging::FrameUploads,
     cache: &PipelineCache,
 ) {
     let Some((frame, gpu, pipeline)) = frame
@@ -202,7 +202,7 @@ pub(crate) fn prepare(
     let Some(instances_changed) = state.instances.upload(
         device,
         bytemuck::cast_slice(&state.history.instances),
-        |buffer, bytes| queue.profiled_write_buffer(buffer, 0, bytes),
+        |buffer, bytes| uploads.write(buffer, 0, bytes),
     ) else {
         return;
     };
@@ -212,7 +212,7 @@ pub(crate) fn prepare(
     let Some(bones_changed) = state.bones.upload(
         device,
         bytemuck::cast_slice(&state.history.bones),
-        |buffer, bytes| queue.profiled_write_buffer(buffer, 0, bytes),
+        |buffer, bytes| uploads.write(buffer, 0, bytes),
     ) else {
         return;
     };

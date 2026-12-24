@@ -380,6 +380,7 @@ pub(in crate::chunk) fn retain_indirect_views<T>(
 pub(in crate::chunk) fn prepare_chunk_indirect_batches(
     render_device: Res<RenderDevice>,
     render_queue: Res<RenderQueue>,
+    upload_queue: crate::chunk::gpu::layout::TerrainUploadQueue,
     allocations: Query<&GpuChunkAllocation>,
     biome_tints: Res<ChunkBiomeTints>,
     frame_probe: Res<ActiveFrameProbe>,
@@ -496,10 +497,11 @@ pub(in crate::chunk) fn prepare_chunk_indirect_batches(
         append_indirect_batch(batch, &mut all_commands);
     }
     if !all_commands.is_empty()
-        && upload_indirect_commands_if_changed(
+        && upload_indirect_commands_with_staging(
             &mut arena,
             &render_device,
             &render_queue,
+            upload_queue.uploads().staging,
             &all_commands,
         )
         .is_err()

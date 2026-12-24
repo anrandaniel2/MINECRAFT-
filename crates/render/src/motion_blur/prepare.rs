@@ -4,14 +4,13 @@ use super::{
     pipeline::BlurPipeline,
 };
 use crate::gpu_allocation::FailedRequests;
-use crate::queue_writes::ProfiledQueue as _;
 use bevy::ecs::system::SystemParam;
 use bevy::{
     camera::MainPassResolutionOverride,
     prelude::*,
     render::{
         render_resource::*,
-        renderer::{RenderDevice, RenderQueue},
+        renderer::RenderDevice,
         view::{ExtractedView, ViewDepthStencilTexture, ViewTarget},
     },
 };
@@ -91,7 +90,7 @@ type RemovedViews<'w, 's> = Query<
 pub(super) fn prepare_views(
     mut commands: Commands,
     device: Res<RenderDevice>,
-    queue: Res<RenderQueue>,
+    uploads: crate::upload_staging::FrameUploads,
     cache: Res<PipelineCache>,
     mut pipeline: ResMut<BlurPipeline>,
     actors: ActorResources,
@@ -150,7 +149,7 @@ pub(super) fn prepare_views(
                 depth,
                 msaa.samples(),
                 &device,
-                &queue,
+                &uploads,
                 &pipeline,
                 &cache,
                 &actors,
@@ -172,7 +171,7 @@ pub(super) fn prepare_views(
             depth,
             msaa.samples(),
             &device,
-            &queue,
+            &uploads,
             &pipeline,
             &cache,
             &actors,
@@ -194,7 +193,7 @@ fn update(
     depth: &ViewDepthStencilTexture,
     samples: u32,
     device: &RenderDevice,
-    queue: &RenderQueue,
+    uploads: &crate::upload_staging::FrameUploads,
     pipeline: &BlurPipeline,
     cache: &PipelineCache,
     actors: &ActorResources,
@@ -213,7 +212,7 @@ fn update(
         target.main_texture_format() == render_scene::SCENE_HDR_FORMAT,
         enhanced,
         device,
-        queue,
+        uploads,
         cache,
     );
     let actor_moved = state.actors.as_ref().is_some_and(|actors| actors.moved);
@@ -231,7 +230,7 @@ fn update(
     uniform.strength.z = if state.actors.is_some() { 1.0 } else { 0.0 };
     state.active = uniform.strength.x > 0.0;
     if state.last_uniform != Some(uniform) {
-        queue.profiled_write_buffer(&state.uniform, 0, bytemuck::bytes_of(&uniform));
+        uploads.write(&state.uniform, 0, bytemuck::bytes_of(&uniform));
         state.last_uniform = Some(uniform);
     }
     let motion = state

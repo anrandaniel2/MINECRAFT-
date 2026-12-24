@@ -102,13 +102,33 @@ impl OcclusionHistory {
         if tag.frame >= self.assigned_at {
             self.settled = self.settled.saturating_add(1);
         }
-        for (slot, run) in self.runs.iter_mut().enumerate() {
-            let hit = slot < tag.slots as usize
-                && occluded
-                    .get(slot / 32)
-                    .is_some_and(|word| word >> (slot % 32) & 1 != 0)
-                && self.since[slot] <= tag.frame;
-            *run = if hit { run.saturating_add(1) } else { 0 };
+        // Walk the readback one 32-slot word at a time, masking off stale bits past the
+        // captured range; a word with no hits clears its runs without touching `since`.
+        let captured_words = (tag.slots as usize).div_ceil(u32::BITS as usize);
+        let last_bits = tag.slots % u32::BITS;
+        for (word_index, runs) in self.runs.chunks_mut(u32::BITS as usize).enumerate() {
+            let bits = if word_index >= captured_words {
+                0
+            } else {
+                let mut bits = occluded.get(word_index).copied().unwrap_or(0);
+                if word_index + 1 == captured_words && last_bits != 0 {
+                    bits &= (1 << last_bits) - 1;
+                }
+                bits
+            };
+            if bits == 0 {
+                runs.fill(0);
+                continue;
+            }
+            let start = word_index * u32::BITS as usize;
+            let since = &self.since[start..start + runs.len()];
+            for (bit, (run, &recorded)) in runs.iter_mut().zip(since).enumerate() {
+                *run = if (bits >> bit) & 1 != 0 && recorded <= tag.frame {
+                    run.saturating_add(1)
+                } else {
+                    0
+                };
+            }
         }
     }
 

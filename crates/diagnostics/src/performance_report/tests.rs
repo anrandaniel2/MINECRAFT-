@@ -137,6 +137,7 @@ fn report([frame, main, render, gpu]: [f64; 4]) -> PerformanceReport {
             renderer: "Vanilla".into(),
             terrain: Some("MultiDrawIndirect, Gpu culling".into()),
         },
+        overlay: Vec::new(),
         recent: Some(Recent {
             covered: Duration::from_secs(60),
             average_fps: 1e3 / frame,
@@ -388,6 +389,21 @@ fn private_text_never_reaches_the_report() {
     }
     assert!(text.contains(PLACEHOLDER));
     assert!(text.contains("driver 32.0.15.6094"), "{text}");
+}
+
+/// F3 diagnostic counters are copied with the rest of the report and share its redaction.
+#[test]
+fn overlay_counters_are_included_and_redacted() {
+    let mut report = report([20.0, 18.0, 5.0, 6.0]);
+    report.overlay = vec![
+        "Mesh: 2 queued / 4 running | light: 0 / 1".into(),
+        "Session error: failed to reach play.example.net:19132".into(),
+    ];
+    let text = report.text(None);
+    assert!(text.contains("[Diagnostic counters]\n"));
+    assert!(text.contains("Mesh: 2 queued / 4 running | light: 0 / 1\n"));
+    assert!(!text.contains("example.net"), "{text}");
+    assert!(!text.contains("19132"), "{text}");
 }
 
 /// Text escaped past the redaction limit is withheld instead of copied raw.

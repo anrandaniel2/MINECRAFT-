@@ -110,6 +110,9 @@ struct SpinEstimate {
     overshoots: [Duration; OVERSHOOT_WINDOW],
     len: usize,
     next: usize,
+    /// Sorted descending largest overshoots and the ring indices that supplied them.
+    top: [Duration; UNCOVERED_OVERSHOOTS + 1],
+    top_indices: [usize; UNCOVERED_OVERSHOOTS + 1],
     spin: Duration,
 }
 
@@ -119,6 +122,8 @@ impl Default for SpinEstimate {
             overshoots: [Duration::ZERO; OVERSHOOT_WINDOW],
             len: 0,
             next: 0,
+            top: [Duration::ZERO; UNCOVERED_OVERSHOOTS + 1],
+            top_indices: [0; UNCOVERED_OVERSHOOTS + 1],
             spin: INITIAL_SPIN,
         }
     }
@@ -127,32 +132,57 @@ impl Default for SpinEstimate {
 impl SpinEstimate {
     /// Records how far past its target a final sleep woke, then spins for the largest recent
     /// overshoot after the uncovered ones, plus headroom. The uncovered count scales with the
-    /// samples held, so the first wakes cover every overshoot seen.
+    /// samples held, so the first wakes cover every overshoot seen. Only the top few samples
+    /// are maintained per wake; a full rescan happens when one of them leaves the ring.
     fn record(&mut self, overshoot: Duration) {
-        self.overshoots[self.next] = overshoot;
-        self.next = (self.next + 1) % OVERSHOOT_WINDOW;
+        let slot = self.next;
+        let held = self.len.min(self.top.len());
+        let displaced = self.top_indices[..held].contains(&slot);
+        self.overshoots[slot] = overshoot;
+        self.next = (slot + 1) % OVERSHOOT_WINDOW;
         self.len = (self.len + 1).min(OVERSHOOT_WINDOW);
+        if displaced {
+            self.recompute_top();
+        } else {
+            let held = self.len.min(self.top.len());
+            let mut position = held;
+            while position > 0 && self.top[position - 1] < overshoot {
+                position -= 1;
+            }
+            if position < held {
+                for index in (position + 1..held).rev() {
+                    self.top[index] = self.top[index - 1];
+                    self.top_indices[index] = self.top_indices[index - 1];
+                }
+                self.top[position] = overshoot;
+                self.top_indices[position] = slot;
+            }
+        }
         let uncovered = UNCOVERED_OVERSHOOTS * self.len / OVERSHOOT_WINDOW;
-        let covered = nth_largest(&self.overshoots[..self.len], uncovered);
-        self.spin = (covered + SPIN_HEADROOM).clamp(MIN_SPIN, MAX_SPIN);
+        self.spin = (self.top[uncovered] + SPIN_HEADROOM).clamp(MIN_SPIN, MAX_SPIN);
     }
-}
 
-/// The sample ranked after `skipped` larger ones; `skipped` is at most `UNCOVERED_OVERSHOOTS`.
-fn nth_largest(samples: &[Duration], skipped: usize) -> Duration {
-    let mut largest = [Duration::ZERO; UNCOVERED_OVERSHOOTS + 1];
-    for &sample in samples {
-        let mut slot = largest.len();
-        while slot > 0 && largest[slot - 1] < sample {
-            slot -= 1;
-        }
-        if slot < largest.len() {
-            let last = largest.len() - 1;
-            largest.copy_within(slot..last, slot + 1);
-            largest[slot] = sample;
+    /// Rebuilds the sorted top samples after one of them is overwritten.
+    fn recompute_top(&mut self) {
+        self.top.fill(Duration::ZERO);
+        self.top_indices.fill(0);
+        let held = self.len.min(self.top.len());
+        for (slot, &sample) in self.overshoots[..self.len].iter().enumerate() {
+            let mut position = held;
+            while position > 0 && self.top[position - 1] < sample {
+                position -= 1;
+            }
+            if position == held {
+                continue;
+            }
+            for index in (position + 1..held).rev() {
+                self.top[index] = self.top[index - 1];
+                self.top_indices[index] = self.top_indices[index - 1];
+            }
+            self.top[position] = sample;
+            self.top_indices[position] = slot;
         }
     }
-    largest[skipped]
 }
 
 /// The spin a focused wait ends with. Phones never spin: a busy core heats a device that

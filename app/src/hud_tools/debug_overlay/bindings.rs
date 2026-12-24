@@ -157,6 +157,20 @@ impl DebugBindings {
         })
     }
 
+    /// Label for the copy action shown directly in the debug overlay, using the bound modifier.
+    pub(super) fn copy_hint(&self) -> String {
+        let modifier = self.control.map(key_name).unwrap_or_default();
+        CHORDS
+            .iter()
+            .find(|(chord, _, _)| *chord == DebugChord::CopyPerformanceReport)
+            .map_or_else(String::new, |(_, key, help)| {
+                let suffix = keyboard_usage(*key)
+                    .map(|usage| key_name(PhysicalControl::KeyboardUsage(usage)))
+                    .unwrap_or_default();
+                format!("[Copy] {modifier} + {suffix} = {help}")
+            })
+    }
+
     /// Returns the help row already formatted for the current bindings.
     pub(super) fn hint(&self) -> &str {
         &self.hint
