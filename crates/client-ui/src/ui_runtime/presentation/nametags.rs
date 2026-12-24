@@ -1,6 +1,6 @@
 //! Java-style actor labels, retaining server text and the shared font-pixel atlas.
 
-use bevy::platform::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use protocol_ids::{ActorDataKey, ActorFlag};
 use std::{
     sync::Arc,

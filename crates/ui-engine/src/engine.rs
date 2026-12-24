@@ -463,7 +463,7 @@ pub struct ScreenArt<'a> {
     pub text_format: Option<TextFormat<'a>>,
     /// Creation times that fades naming a clock read instead of their own.
     pub clocks: Option<&'a std::collections::BTreeMap<String, f64>>,
-    pub images: Option<&'a bevy::platform::collections::HashMap<String, ui::IconRef>>,
+    pub images: Option<&'a std::collections::HashMap<String, ui::IconRef>>,
     pub edit: Option<host_edit::Feedback>,
     /// Caller nodes painted above the screen (the held stack).
     pub overlay: &'a [DrawNode],

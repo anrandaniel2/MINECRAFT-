@@ -11,7 +11,7 @@ use std::{
 };
 
 use assets::RuntimeUiAssets;
-use bevy::platform::collections::HashMap;
+use std::collections::HashMap;
 use json_ui::{NineSlice, TextureMeta, TextureSource};
 
 use crate::atlas::{BuiltinImages, ServerAtlas, native_sheets::Quads};

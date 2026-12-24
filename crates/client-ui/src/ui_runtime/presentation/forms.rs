@@ -519,7 +519,7 @@ impl UiPresentationRuntime {
         entities: &assets::RuntimeEntityAssets,
         source: Arc<dyn ui_engine::sources::LocalPack>,
     ) {
-        let mut icons = bevy::platform::collections::HashMap::new();
+        let mut icons = std::collections::HashMap::new();
         for visual in entities.item_visuals() {
             let assets::ItemVisualDefinitionRoute::Sprite { texture } = visual.route else {
                 continue;

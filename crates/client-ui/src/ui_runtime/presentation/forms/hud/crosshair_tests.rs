@@ -151,7 +151,7 @@ fn resource_pack_icons_sheet_replaces_the_crosshair() {
             // Oversized artwork upgrades the bounded atlas preview to a full-size page.
             engine
                 .textures
-                .set_full_res(bevy::platform::collections::HashMap::from_iter([(
+                .set_full_res(std::collections::HashMap::from_iter([(
                     "textures/gui/icons".into(),
                     ui::IconRef {
                         color_mask: None,

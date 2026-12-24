@@ -353,7 +353,7 @@ fn asynchronous_file_completion_still_polls_and_requests_new_artwork() {
         ImageWork::default(),
     );
     textures.set_atlas(ServerAtlas::new(&[], None, 1), server);
-    textures.set_fallbacks(bevy::platform::collections::HashMap::new(), Arc::new(LocalImage(bytes)));
+    textures.set_fallbacks(std::collections::HashMap::new(), Arc::new(LocalImage(bytes)));
     assert!(textures.lock().fallback_size("textures/async").is_none());
     runtime.sync_server_ui_pages();
     let requested = runtime.menu_artwork_loader.requested;
