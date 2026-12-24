@@ -2,7 +2,8 @@
 //! classes, and per-view uniforms, targets and bind groups.
 
 use crate::queue_writes::ProfiledQueue as _;
-use std::{collections::HashMap, num::NonZeroU64};
+use bevy::platform::collections::HashMap;
+use std::num::NonZeroU64;
 
 use bevy::{
     ecs::{

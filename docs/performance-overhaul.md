@@ -147,6 +147,9 @@ measurement where hashing dominated.
   the internal tables is easy, but `changed_empty`'s public return type would
   cascade through far-terrain and render coverage for per-publish savings
   measured in tens of nanoseconds per chunk. Not worth the API churn.
+- **HUD tooltip name map** (`hud_layout`/`ui-screens`): rebuilt on inventory
+  change and read on hover, not per frame; converting it would cascade the
+  pub `ProjectionUpdate` type for negligible gain.
 - **client-world custom-block identity maps**: lookups short-circuit behind
   `assets.is_known` / hashed-exact hits, so they are not on a hot path.
 - **json-ui resolve/bind allocations**: expression evaluation allocates per
@@ -187,3 +190,55 @@ Before merging, run the repo gates on a toolchain machine:
 `cargo test -p world -p launcher` (palette equivalence tests + preset table
 tests), `cargo clippy --workspace -- -D warnings`, and
 `cargo bench -p world --bench chunk_costs` for in-tree confirmation.
+
+## Full-codebase sweep (round 3)
+
+Every crate was re-audited for production hot paths (std SipHash tables,
+per-frame allocation, linear scans, lock-across-work). Outcomes by area:
+
+**Changed in round 3** — contained fields moved from std SipHash maps to
+Bevy's platform hashbrown maps (the same alias already used by hot paths in
+`app/block_entities` and `client-presentation` bodies). All are private or
+`pub(super)` fields with no public signature change; measured hash-cost
+ratios are in `benchmarks/perf-overhaul/hashbench.c` results:
+
+- `crates/render`: atmosphere pipeline cache; actor pipeline variant/prewarm
+  caches and frame requests; mask targets; tint-bake pending set (the
+  caller-owned allocation map parameter stays std); terrain marker
+  sections/indices; far-terrain resident/protected/wanted/priority tables;
+  cloud views and mesh jobs; dropped-item terrain generations; enhanced
+  view registry.
+- `app`: per-frame actor particle samples, ambient-particle kinds, melee
+  crosshair actor index (rebuilt per frame from published actors).
+- `crates/client-presentation`: flame playback and hat attachment/texture
+  caches keyed per actor per frame.
+- `crates/client-ui` + `crates/ui-engine`: nametag text cache (probed per
+  visible actor per frame) and the string-keyed icon maps probed per drawn
+  sprite.
+
+**Audited, already optimal or deliberately unchanged:**
+
+- `meshing` (decode-once palette facts, scratch reuse, greedy output),
+  `sim` (section cache, allocation-free material visits, custom-hasher
+  camera cache), `chunk-pipeline` (incremental cave visibility with reused
+  buffers, lane scheduler), `assets` (open-addressed hash-id table,
+  O(1) sequential resolve), `client-world` (fast i64 actor maps; identity
+  lookups short-circuit), `gameplay` (snapshot metadata maps are built per
+  snapshot, not probed per tick at scale), `actor-animation` (context and
+  variable clones are reference structs; cape caches are cold and the crate
+  is deliberately Bevy-free, so no Bevy map alias), `input` (contains over
+  per-frame edge lists of a handful of keys), `inventory` (recipe caches
+  built on open/change), `client-audio` (bank clones on pack load),
+  `app` block-entity systems (already Bevy maps), `client-shell`
+  mobile-input tables (init/event-time).
+- `core/` (Go): the proxy data plane already relays decode-on-inspect with
+  reused timers and a bounded pending ring; no compiler is available in the
+  audit sandbox, so no blind Go edits were made.
+- `packaging/android` Java glue: no wake locks; one setup thread; standard
+  lifecycle forwarding. Frame pacing/thermal behavior lives in the Rust
+  layer (`render-model` cadence), which already caps background rates.
+
+**Cold paths (not gameplay FPS):** pack/asset compilers, shaderpack
+compilation (its SipHash maps are compile-time), resource-pack loading,
+launcher/launcher-host/first-run/bootstrap UI (startup and menus),
+acceptance/audit tooling, `tools/`, and `web/`.

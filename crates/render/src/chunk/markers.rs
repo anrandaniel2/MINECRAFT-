@@ -54,7 +54,10 @@ use render_scene::chunk::chunk_origin;
 use render_scene::chunk::textures::{
     ChunkAnimationClock, ChunkTextureAssetIdentity, ChunkTextureAssets, ChunkTextureBindingIdentity,
 };
-use std::{collections::HashMap, ops::Range, sync::Arc};
+use bevy::platform::collections::HashMap;
+use std::{
+    ops::Range, sync::Arc,
+};
 use world::SubChunkKey;
 
 use super::gpu::bind_groups::{ChunkGpuAnimationClock, ChunkGpuTextureAssets};

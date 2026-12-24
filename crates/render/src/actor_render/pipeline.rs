@@ -9,27 +9,27 @@ pub(crate) struct ActorPipeline {
     pub(super) motion_supported: bool,
     pub(super) variants: Variants<RenderPipeline, ActorPipelineSpecializer>,
     pub(super) bind_group_layout: BindGroupLayoutDescriptor,
-    draw_variants: std::collections::HashMap<
+    draw_variants: bevy::platform::collections::HashMap<
         ActorPipelineContract,
         bevy::render::render_resource::CachedRenderPipelineId,
     >,
     motion_variants: Variants<RenderPipeline, super::motion::MotionSpecializer>,
-    motion_ids: std::collections::HashMap<ActorPipelineContract, CachedRenderPipelineId>,
+    motion_ids: bevy::platform::collections::HashMap<ActorPipelineContract, CachedRenderPipelineId>,
     /// Contracts the render targets cannot represent and pipelines that failed to compile,
     /// both drawn with the view's unauthored pipeline instead.
     pub(super) targets: targets::TargetValidation,
     /// Unique built-in draw and motion pipelines for each view, retained for readiness and
     /// shader reloads.
-    prewarmed: std::collections::HashMap<(Msaa, bool, bool), Vec<CachedRenderPipelineId>>,
+    prewarmed: bevy::platform::collections::HashMap<(Msaa, bool, bool), Vec<CachedRenderPipelineId>>,
     /// Pipelines the current session's authored materials and frames requested, per view.
     /// A pack change retires them from readiness; the pipelines themselves stay in Bevy's
     /// cache, which cannot destroy them, and are reused if a later pack requests them again.
-    session_prewarmed: std::collections::HashMap<(Msaa, bool, bool), Vec<CachedRenderPipelineId>>,
+    session_prewarmed: bevy::platform::collections::HashMap<(Msaa, bool, bool), Vec<CachedRenderPipelineId>>,
     /// The session's published authored rasters and the views that already requested them.
     session_rasters: (AuthoredRasters, Vec<(Msaa, bool, bool)>),
     /// (view, word, raster) pairs a frame drew that are already requested, so an unchanged
     /// pair costs one lookup on later frames.
-    frame_requests: std::collections::HashSet<(
+    frame_requests: bevy::platform::collections::HashSet<(
         (Msaa, bool, bool),
         u32,
         render_api::render_state::RenderState,

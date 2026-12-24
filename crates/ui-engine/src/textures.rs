@@ -7,11 +7,11 @@
 
 use std::{
     borrow::Cow,
-    collections::HashMap,
     sync::{Arc, Mutex, MutexGuard},
 };
 
 use assets::RuntimeUiAssets;
+use bevy::platform::collections::HashMap;
 use json_ui::{NineSlice, TextureMeta, TextureSource};
 
 use crate::atlas::{BuiltinImages, ServerAtlas, native_sheets::Quads};

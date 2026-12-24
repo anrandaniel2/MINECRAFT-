@@ -7,7 +7,8 @@ use render_model::{
     ACTOR_LAYER_BODY, ActorEmitterTransform, ActorMaterial, ActorRigRoute, MAX_RENDERED_PLAYERS,
     hats::{self, HatPoseCache},
 };
-use std::{collections::HashMap, sync::Arc};
+use bevy::platform::collections::HashMap;
+use std::sync::Arc;
 
 /// Identifies one authored emitter of one equipped item on one actor lifetime.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

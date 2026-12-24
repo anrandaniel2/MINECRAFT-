@@ -6,7 +6,10 @@ use client_presentation::{
 };
 use gameplay::melee::{ActorHit, Crosshair, classify, pick_actor_by, pick_distance};
 use simulation_clock::identity::{PositionAuthorityGeneration, SessionGeneration};
-use std::{collections::HashMap, ops::Range, sync::Arc};
+use bevy::platform::collections::HashMap;
+use std::{
+    ops::Range, sync::Arc,
+};
 
 use super::MeleeContext;
 use crate::{

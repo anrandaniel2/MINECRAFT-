@@ -1,4 +1,5 @@
-use std::{borrow::Cow, collections::HashMap};
+use bevy::platform::collections::HashMap;
+use std::borrow::Cow;
 
 use actor_animation::{ActorRenderFrame, ActorRigSnapshot, RenderTextureLayer};
 use chunk_pipeline::WorldStream;

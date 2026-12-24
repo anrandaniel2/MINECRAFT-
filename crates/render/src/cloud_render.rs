@@ -6,7 +6,7 @@ use bevy::render::render_resource::ShaderType;
 #[cfg(test)]
 use bevy::render::renderer::RenderQueue;
 use render_scene::CloudVisibility;
-use std::collections::HashMap;
+use bevy::platform::collections::HashMap;
 
 #[cfg(test)]
 use bevy::prelude::{GlobalTransform, IntoSystem, Mat4, UVec4};

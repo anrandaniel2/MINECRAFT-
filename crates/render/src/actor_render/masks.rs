@@ -16,7 +16,8 @@ use bevy::{
 use mod_api::drawing::{
     DrawingHandle, MAX_MASK_ATTACHMENT_BYTES, MAX_MASK_VERTICES, MaskDepth, MaskEntity,
 };
-use std::collections::{BTreeMap, HashMap};
+use bevy::platform::collections::{HashMap};
+use std::collections::BTreeMap;
 
 pub(crate) const FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
 const PLACEMENT_BYTES: u64 = std::mem::size_of::<[f32; 4]>() as u64;

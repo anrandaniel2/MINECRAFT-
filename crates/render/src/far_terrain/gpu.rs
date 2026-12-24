@@ -1,9 +1,10 @@
 //! Resident far-terrain tiles: quads in one storage buffer, cell colours in one texture array.
 
 use crate::gpu_allocation::Requirement;
+use bevy::platform::collections::HashMap;
+use bevy::platform::collections::HashSet;
 use crate::queue_writes::ProfiledQueue as _;
 use std::{
-    collections::{HashMap, HashSet},
     ops::Range,
     sync::Arc,
 };

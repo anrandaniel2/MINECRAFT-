@@ -1,4 +1,5 @@
-use std::collections::{HashMap, HashSet};
+use bevy::platform::collections::HashMap;
+use bevy::platform::collections::HashSet;
 
 use bevy::{prelude::*, render::extract_resource::ExtractResource};
 use world::SubChunkKey;

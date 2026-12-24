@@ -1,6 +1,7 @@
 //! World actor flames use authoritative fire metadata and the admitted collision box.
 
-use std::{collections::HashMap, sync::Arc};
+use bevy::platform::collections::HashMap;
+use std::sync::Arc;
 
 use bevy::prelude::Resource;
 use render_model::{

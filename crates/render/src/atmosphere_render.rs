@@ -1,6 +1,6 @@
 use bevy::render::render_resource::ShaderType;
 use bytemuck::Zeroable;
-use std::collections::HashMap;
+use bevy::platform::collections::HashMap;
 
 mod uniform;
 pub(crate) use uniform::AtmosphereUniform;

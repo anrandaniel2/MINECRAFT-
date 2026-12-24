@@ -1,7 +1,8 @@
 //! Fixed-tick ambient block animation triggers.
 //! Other blocks' ambient animation and unclassified native materials remain unsupported.
 
-use std::{collections::HashMap, time::Duration};
+use bevy::platform::collections::HashMap;
+use std::time::Duration;
 use web_time::Instant;
 
 use assets::{

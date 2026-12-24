@@ -120,7 +120,8 @@ fn large_local_fallbacks_preserve_carrier_and_icon_pixels_below_server_overrides
                     glint: false,
                 },
             )]
-            .into(),
+            .into_iter()
+            .collect(),
             Arc::new(super::super::super::texture_sources::VanillaPack::new(
                 root.path().to_owned(),
             )),

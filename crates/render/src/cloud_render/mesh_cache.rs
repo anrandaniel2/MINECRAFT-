@@ -1,6 +1,7 @@
 //! Bounded speculative cloud windows. Admission still uses the exact requested view.
 
-use std::{collections::HashMap, sync::Arc};
+use bevy::platform::collections::HashMap;
+use std::sync::Arc;
 
 use assets::{AtmosphereRole, RuntimeAtmosphereAssets};
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on};

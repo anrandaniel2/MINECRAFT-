@@ -31,7 +31,7 @@ use bevy::{
     },
 };
 use render_scene::chunk::biome_tints::ChunkBiomeTintResourceIdentity;
-use std::collections::HashMap;
+use bevy::platform::collections::HashMap;
 
 /// Shader definition that enables cache reads in cube vertex programs.
 pub(in crate::chunk) const SHADER_DEF: &str = "TERRAIN_TINT_CACHE";
@@ -417,7 +417,7 @@ impl TintCacheState {
     /// in queue order up to what one dispatch reaches, and the rest wait with cleared entries.
     fn plan_batch(
         &mut self,
-        allocations: &HashMap<Entity, super::types::ArenaAllocation>,
+        allocations: &std::collections::HashMap<Entity, super::types::ArenaAllocation>,
         limit: u32,
     ) -> Batch {
         let Some((entries, job_capacity)) = self
