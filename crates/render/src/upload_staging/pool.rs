@@ -173,7 +173,7 @@ impl Pool {
             device: device.clone(),
             slots,
             copies: Vec::with_capacity(shape.max_copies),
-            cursors: Vec::with_capacity(shape.max_slots),
+            cursors: vec![SlotCursor::UNAVAILABLE; shape.slots],
             missed_bytes: 0,
             stats: Stats::default(),
         }
@@ -238,8 +238,10 @@ impl Pool {
             cursors,
         };
         // One snapshot replaces an atomic load and alignment division per slot per write.
-        let count = batch.slots.len().min(batch.cursors.len());
-        for (cursor, slot) in batch.cursors[..count].iter_mut().zip(&batch.slots[..count]) {
+        batch
+            .cursors
+            .resize(batch.slots.len(), SlotCursor::UNAVAILABLE);
+        for (cursor, slot) in batch.cursors.iter_mut().zip(batch.slots.iter()) {
             *cursor = SlotCursor::of(slot);
         }
         for index in 0..count {
