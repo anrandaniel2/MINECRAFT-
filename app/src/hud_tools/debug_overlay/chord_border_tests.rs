@@ -109,11 +109,7 @@ fn performance_report_chord_requests_one_report() {
         keys.press(KeyCode::KeyP);
     }
     app.update();
-    let requested = |app: &App| {
-        app.world()
-            .resource::<crate::hud_tools::ReportRequest>()
-            .0
-    };
+    let requested = |app: &App| app.world().resource::<crate::hud_tools::ReportRequest>().0;
     assert!(!requested(&app), "P alone stays a gameplay key");
     let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
     keys.reset_all();

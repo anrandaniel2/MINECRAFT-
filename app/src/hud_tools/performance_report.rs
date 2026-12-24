@@ -14,8 +14,8 @@ use diagnostics::performance_report::{
 };
 use render_scene::{
     ChunkOcclusionCulling, ChunkRenderQueue, FrameLane, RecentPerformance, RuntimeStageProfiler,
-    TerrainCulling, TerrainDrawPath, UiRenderStatsResource,
-    device_memory::DedicatedGraphicsMemory, shaderpack::ShaderPackStatus,
+    TerrainCulling, TerrainDrawPath, UiRenderStatsResource, device_memory::DedicatedGraphicsMemory,
+    shaderpack::ShaderPackStatus,
 };
 use session_world::visibility::CaveVisibilityCache;
 use std::{sync::Arc, time::Duration};
