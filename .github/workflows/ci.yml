@@ -922,7 +922,6 @@ jobs:
             "$@" > "/tmp/probe/$name.log" 2>&1
             echo "$name exit=$?"
           }
-          run_check backtrace env RUST_BACKTRACE=1 cargo test -p render --lib --locked a_combat_burst_behind_quiet_frames_stages_whole -- --nocapture
           run_check fmt cargo fmt --check
           run_check diagnostics cargo test -p diagnostics --lib --locked
           run_check render-motion cargo test -p render --lib --locked motion
@@ -932,16 +931,10 @@ jobs:
           run_check ui-touch cargo test -p client-ui --lib --locked touch_controls
           {
             echo "Compile probe on $GITHUB_SHA"
-            echo "## backtrace-tail"
-            echo "```text"
-            tail -c 6000 /tmp/probe/backtrace.log
-            echo "```"
             for f in /tmp/probe/*.log; do
               echo "## $(basename "$f" .log)"
               echo '```text'
-              grep -n -E "^error|panicked at|test result:|FAILED" "$f" | head -c 6000
-              echo "... tail:"
-              tail -c 3000 "$f"
+              grep -n -E "^error|panicked at|test result:|FAILED|Diff in" "$f" | head -c 6000
               echo
               echo '```'
             done
