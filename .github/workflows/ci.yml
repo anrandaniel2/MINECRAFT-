@@ -910,9 +910,12 @@ jobs:
       - name: Restore Rust build cache
         uses: ./.github/actions/build-cache
       - name: Run checks and post output
+        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
+          set +e
           mkdir -p /tmp/probe
           run_check() {
             local name="$1"; shift
