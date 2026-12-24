@@ -30,3 +30,17 @@ Run: `./run.sh` (needs only `cc`). Latest captured output: `results.txt`.
 Reproduce on a Rust toolchain with `cargo bench -p world` for the in-tree
 Criterion suites (`docs/benchmarks.md`); this harness exists because the
 sandbox used for the change had no Rust toolchain or Mojang assets.
+
+## Round 2: hasher swaps and light-queue study
+
+Two further harnesses (same mirror methodology):
+
+- `hashbench.c` — SipHash-1-3 vs foldhash hit-lookup cost for u32, u64,
+  `(usize, u64)` tuple, and identifier-string keys (the key shapes used by the
+  json-ui LRU caches and the particles bookkeeping/atlas/interner maps, which
+  this round moved from std SipHash to hashbrown). Measured 1.3x-1.8x lower
+  hash+probe cost per lookup. See `hashbench_results.txt`.
+- `queuebench.c` — std VecDeque ring vs a Vec+head-index FIFO for the world
+  light solver's increase/darken queues. The Vec+head variant measured
+  *slower* (1.46 vs 1.23 ns/op), so the solver queues were left unchanged;
+  see `queuebench_results.txt`.

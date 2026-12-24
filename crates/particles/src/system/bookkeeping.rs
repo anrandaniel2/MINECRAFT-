@@ -1,6 +1,6 @@
 //! Incremental totals for retained entries and the shorter lifetime of atlas owners.
 
-use std::collections::HashMap;
+use hashbrown::HashMap;
 
 use crate::{atlas::ParticleAtlas, emitter::Emitter};
 

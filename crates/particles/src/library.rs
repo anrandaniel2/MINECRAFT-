@@ -1,6 +1,8 @@
 //! Parsed effect definitions keyed by identifier.
 
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
+
+use hashbrown::HashMap;
 
 use assets::{RuntimeParticleAssets, facts::ParticleEffect};
 

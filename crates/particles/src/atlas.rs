@@ -1,7 +1,9 @@
 //! CPU-side particle texture atlas: static particle textures shelf-packed once, plus a
 //! bounded dynamic region for per-block terrain tiles uploaded on demand.
 
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
+
+use hashbrown::{HashMap, HashSet};
 
 use assets::RuntimeParticleAssets;
 
@@ -363,7 +365,7 @@ impl ParticleAtlas {
         let covered: Vec<_> = (0..cells)
             .flat_map(|y| (0..cells).map(move |x| slot + (y * columns + x) as usize))
             .collect();
-        let victims: std::collections::HashSet<_> =
+        let victims: HashSet<_> =
             covered.iter().filter_map(|&at| self.occupied[at]).collect();
         for victim in victims {
             let (old, _) = self.tiles.remove(&victim).unwrap();

@@ -2,8 +2,9 @@
 
 use std::borrow::Borrow;
 use std::cell::Cell;
-use std::collections::HashMap;
 use std::hash::Hash;
+
+use hashbrown::HashMap;
 
 pub(crate) struct Lru<K, V> {
     entries: HashMap<K, (V, Cell<u64>)>,

@@ -90,6 +90,33 @@ Both rows follow the existing `Fixed`/`Default` table mechanics and pass the
 table's coverage invariants (values in range/step, balanced = defaults,
 flip-to-custom detection) by construction, mirroring the existing SMAA row.
 
+### 3. Remaining SipHash users in per-frame paths (json-ui LRU, particles)
+
+The same std-SipHash tax found in the world crate also sat in two per-frame
+lookup paths, inconsistent with nearby code that had already been converted
+(json-ui's layout memo documents "SipHash dominated layout time" and uses a
+custom hasher):
+
+- `crates/json-ui/src/lru.rs` — the bounded LRU behind the bind declarations,
+  bind outputs, input maps, form trees, and predicate parse caches. Keys are
+  `usize`, `(usize, u64)`, `(ControlRef, String)`, and `String`, probed on
+  every UI bind/layout evaluation.
+- `crates/particles/src/` — emitter bookkeeping counts (string-keyed, touched
+  on emitter spawn/remove/edit each tick), the texture atlas placement/tile
+  maps, the effect library, and the molang variable interner.
+
+All moved to hashbrown (the crate most of the workspace already uses);
+`hashbrown = "0.16"` was added to the two manifests and the lockfile entries
+version-qualified (`hashbrown 0.16.1`) to match the two existing versions in
+the tree. Lookup types stay private to these crates, so no API surface moved.
+
+Hash-cost mirror (`benchmarks/perf-overhaul/hashbench.c`, identical table
+shape for both hashers, hit lookups): u32 keys 1.58x, u64 keys 1.50x,
+`(usize, u64)` tuples 1.83x, identifier strings 1.50x lower cost per get with
+foldhash. Hashing is only part of a lookup, so whole-cache gains will be
+smaller than these ratios; the direction and rough size match the palette
+measurement where hashing dominated.
+
 ## Investigated, deliberately unchanged
 
 - **Chunk scheduler double-sort** (`stream/meshing/jobs.rs`): candidates are
@@ -112,6 +139,16 @@ flip-to-custom detection) by construction, mirroring the existing SMAA row.
 - **Meshing output `Vec::new()`s** (`chunk/build.rs`): these are ownership
   outputs transferred into the published mesh, not scratch; capacity guessing
   was judged not worth another pre-pass over 4,096 cells.
+- **Light-solver queues** (`light_solver/queue.rs`, darken queue in
+  `solve.rs`): a Vec+head-index FIFO was benchmarked against std VecDeque's
+  ring buffer in `benchmarks/perf-overhaul/queuebench.c` and measured slower
+  (1.46 vs 1.23 ns/op), so the queues stay as-is.
+- **render-scene terrain publications** (std maps under a Mutex): converting
+  the internal tables is easy, but `changed_empty`'s public return type would
+  cascade through far-terrain and render coverage for per-publish savings
+  measured in tens of nanoseconds per chunk. Not worth the API churn.
+- **client-world custom-block identity maps**: lookups short-circuit behind
+  `assets.is_known` / hashed-exact hits, so they are not on a hot path.
 - **json-ui resolve/bind allocations**: expression evaluation allocates per
   frame for dynamic labels, but screens are rebuilt on state change rather
   than per frame in the hot paths audited; no safe mechanical win identified.

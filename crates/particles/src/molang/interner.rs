@@ -1,6 +1,6 @@
 //! Dense, bounded variable slots shared by effect and controller expressions.
 use super::BUILTINS;
-use std::collections::HashMap;
+use hashbrown::HashMap;
 /// Interned variable names; the builtin slots below are fixed for every effect.
 #[derive(Clone, Debug, Default)]
 pub struct Interner {
