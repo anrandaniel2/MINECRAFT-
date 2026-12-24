@@ -124,6 +124,11 @@ struct SlotCursor {
 }
 
 impl SlotCursor {
+    const UNAVAILABLE: Self = Self {
+        start: u64::MAX,
+        occupied: false,
+    };
+
     fn of(slot: &Slot) -> Self {
         match slot.state.load(Ordering::Acquire) {
             READY => Self {
@@ -142,10 +147,7 @@ impl SlotCursor {
     }
 
     fn room(&self, slot_bytes: u64) -> u64 {
-        slot_bytes
-            .checked_sub(self.start)
-            .unwrap_or(0)
-            & !(wgpu::COPY_BUFFER_ALIGNMENT - 1)
+        slot_bytes.checked_sub(self.start).unwrap_or(0) & !(wgpu::COPY_BUFFER_ALIGNMENT - 1)
     }
 }
 
@@ -236,8 +238,10 @@ impl Pool {
             cursors,
         };
         // One snapshot replaces an atomic load and alignment division per slot per write.
-        batch.cursors.clear();
-        batch.cursors.extend(batch.slots.iter().map(SlotCursor::of));
+        let count = batch.slots.len().min(batch.cursors.len());
+        for (cursor, slot) in batch.cursors[..count].iter_mut().zip(&batch.slots[..count]) {
+            *cursor = SlotCursor::of(slot);
+        }
         for index in 0..count {
             let (target, offset, bytes) = write(index);
             if bytes.is_empty() {
@@ -297,6 +301,8 @@ impl Pool {
             self.slots.push(slot);
             self.stats.grown_slots += 1;
         }
+        self.cursors
+            .resize(self.slots.len(), SlotCursor::UNAVAILABLE);
     }
 
     /// Reports pending command work without creating an encoder for an empty frame.
@@ -374,12 +380,7 @@ impl Pool {
 
 /// Copies as many of `bytes` as fit, extending the newest copy when it abuts; returns
 /// the staged length, always a whole number of copy-aligned words.
-fn stage(
-    batch: &mut Batch<'_>,
-    target: &wgpu::Buffer,
-    mut offset: u64,
-    mut bytes: &[u8],
-) -> u64 {
+fn stage(batch: &mut Batch<'_>, target: &wgpu::Buffer, mut offset: u64, mut bytes: &[u8]) -> u64 {
     let mut staged = 0;
     while !bytes.is_empty() {
         let Some(piece) = reserve(batch, target, offset, bytes.len() as u64) else {
@@ -429,12 +430,7 @@ fn stage(
 
 /// Continues the newest copy in place, else packs a whole write at WebGPU's mapping
 /// alignment preferring active slots, else splits it into the slot with the most room.
-fn reserve(
-    batch: &Batch<'_>,
-    target: &wgpu::Buffer,
-    offset: u64,
-    bytes: u64,
-) -> Option<Piece> {
+fn reserve(batch: &Batch<'_>, target: &wgpu::Buffer, offset: u64, bytes: u64) -> Option<Piece> {
     let slot_bytes = batch.shape.slot_bytes;
     if let Some(newest) = batch.copies.last()
         && newest.target == *target

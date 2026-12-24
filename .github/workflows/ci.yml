@@ -932,7 +932,7 @@ jobs:
             for f in /tmp/probe/*.log; do
               echo "## $(basename "$f" .log)"
               echo '```text'
-              head -c 14000 "$f"
+              tail -c 14000 "$f"
               echo
               echo '```'
             done

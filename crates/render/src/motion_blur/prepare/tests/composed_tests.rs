@@ -7,7 +7,7 @@ use crate::render_test_support::scene_raster::{
 };
 use bevy::{
     anti_alias::smaa::Smaa,
-    render::{Render, RenderApp, RenderSystems},
+    render::{Render, RenderApp, RenderSystems, renderer::RenderQueue},
 };
 
 #[derive(Resource)]

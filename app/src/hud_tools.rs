@@ -6,7 +6,11 @@ mod performance_report;
 mod screenshot;
 mod world_thumbnail;
 
-pub(crate) use performance_report::ReportRequest;
+/// Set by the F3 chord, the settings button and touch diagnostics; the report's own system answers it.
+#[derive(bevy::prelude::Resource, Default)]
+pub(crate) struct ReportRequest(pub bool);
+
+impl session_scope::ProcessScoped for ReportRequest {}
 
 #[cfg(all(test, feature = "developer-control"))]
 pub(crate) use screenshot::configure_frame_capture;

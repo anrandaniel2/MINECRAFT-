@@ -82,6 +82,9 @@ fn draw_motion(
             .block_on_render_pipeline(id);
     }
     let camera = CameraHistory::new(Mat4::IDENTITY, Mat4::IDENTITY, UVec4::new(0, 0, 16, 16), 0);
+    let mut uploads =
+        bevy::ecs::system::SystemState::<crate::upload_staging::FrameUploads>::new(world);
+    let uploads = uploads.get(world);
     prepare(
         state,
         Some(world.resource::<ActorRenderFrame>()),
@@ -94,7 +97,7 @@ fn draw_motion(
         false,
         false,
         &device,
-        &queue,
+        &uploads,
         world.resource::<PipelineCache>(),
     );
     let Some(state) = state.as_ref() else {

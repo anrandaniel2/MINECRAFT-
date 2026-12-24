@@ -52,6 +52,12 @@ impl Fixture {
         self.gpu.frame_generation = self.frame.rig.frame_generation;
         let camera =
             CameraHistory::new(Mat4::IDENTITY, Mat4::IDENTITY, UVec4::new(0, 0, 16, 16), 0);
+        let mut world = World::new();
+        world.insert_resource(self.device.clone());
+        world.insert_resource(self.queue.clone());
+        let mut uploads =
+            bevy::ecs::system::SystemState::<crate::upload_staging::FrameUploads>::new(&world);
+        let uploads = uploads.get(&world);
         prepare(
             &mut self.state,
             Some(&self.frame),
@@ -64,7 +70,7 @@ impl Fixture {
             false,
             false,
             &self.device,
-            &self.queue,
+            &uploads,
             &self.cache,
         );
     }

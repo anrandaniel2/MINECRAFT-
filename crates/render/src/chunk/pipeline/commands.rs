@@ -169,7 +169,11 @@ pub(in crate::chunk) fn upload_indirect_commands_with_staging(
     let site = std::panic::Location::caller();
     let writes: [crate::upload_staging::BufferWrite<'_>; 2] = [
         (&arena.indirect_buffer, 0, bytemuck::cast_slice(&args)),
-        (&arena.indirect_offset_buffer, 0, bytemuck::cast_slice(&offsets)),
+        (
+            &arena.indirect_offset_buffer,
+            0,
+            bytemuck::cast_slice(&offsets),
+        ),
     ];
     crate::gpu_allocation::terrain_write(
         render_device,

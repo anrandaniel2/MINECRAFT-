@@ -159,7 +159,7 @@ fn apply_debug_chords(
     mut state: ResMut<DebugOverlayState>,
     mut client_world: ResMut<ClientWorld>,
     mut ui: Option<ResMut<client_shell::ui_resources::UiRuntimeResource>>,
-    mut report: Option<ResMut<super::performance_report::ReportRequest>>,
+    mut report: Option<ResMut<crate::hud_tools::ReportRequest>>,
 ) {
     let now = u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX);
     let chords = state.chords;

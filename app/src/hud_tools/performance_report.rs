@@ -1,6 +1,7 @@
 //! Samples the client for the performance report and copies it to the clipboard.
 
 use super::debug_overlay::{gpu_line, top_gpu_passes};
+use crate::hud_tools::ReportRequest;
 use crate::camera::dynamic_resolution;
 use bevy::{prelude::*, time::Real, window::PrimaryWindow};
 use client_shell::{
@@ -19,12 +20,6 @@ use std::{sync::Arc, time::Duration};
 
 const COPIED: &str = "Performance report copied to the clipboard";
 const NOT_COPIED: &str = "Could not copy the performance report to the clipboard";
-
-/// Set by the F3 chord; the settings button asks through the menu.
-#[derive(Resource, Default)]
-pub(super) struct ReportRequest(pub bool);
-
-impl session_scope::ProcessScoped for ReportRequest {}
 
 pub(super) fn configure(app: &mut App) {
     app.init_resource::<ReportRequest>()
@@ -150,10 +145,7 @@ fn live_diagnostics(world: &World) -> Vec<String> {
                 stats.resident_sub_chunks
             ));
         } else {
-            lines.push(format!(
-                "Sections: {} resident",
-                stats.resident_sub_chunks
-            ));
+            lines.push(format!("Sections: {} resident", stats.resident_sub_chunks));
         }
         lines.push(format!(
             "View distance: {} chunks | publisher: {}",
@@ -213,7 +205,10 @@ fn live_diagnostics(world: &World) -> Vec<String> {
             mib(queue.gpu_upload_bytes())
         ));
     }
-    if let Some(ui) = world.get_resource::<UiRenderStatsResource>().map(|ui| ui.snapshot()) {
+    if let Some(ui) = world
+        .get_resource::<UiRenderStatsResource>()
+        .map(|ui| ui.snapshot())
+    {
         lines.push(format!(
             "UI: {} draws / {} vertices ({:.2} MiB GPU)",
             ui.draw_calls,
