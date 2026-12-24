@@ -933,7 +933,7 @@ jobs:
             for f in /tmp/probe/*.log; do
               echo "## $(basename "$f" .log)"
               echo '```text'
-              grep -n -E '^error|^failures:|FAILED|test result:' "$f" | head -c 14000
+              tail -c 14000 "$f"
               echo
               echo '```'
             done
