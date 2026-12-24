@@ -115,6 +115,20 @@ const PRESET_OPTIONS: &[PresetOption] = &[
         id: SettingId::DynamicLights,
         values: [Fixed(0), Default, Fixed(1)],
     },
+    PresetOption {
+        id: SettingId::MotionBlur,
+        values: [
+            Fixed(ui::MotionBlurQuality::Off.index()),
+            Default,
+            Fixed(ui::MotionBlurQuality::High.index()),
+        ],
+    },
+    // Occlusion culling is exact (no visual difference), so every tier keeps it on:
+    // it only ever saves vertex and fragment work.
+    PresetOption {
+        id: SettingId::ChunkOcclusionCulling,
+        values: [Fixed(1), Default, Fixed(1)],
+    },
 ];
 
 impl PresetOption {

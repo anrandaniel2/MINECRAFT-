@@ -107,3 +107,14 @@ Intervals belong to their starting frame, including a stall ending after the rou
 Every attempt retains an outcome receipt; failed attempts must not be replaced by
 successful retries. Logs and raw stage traces remain local and can contain private
 session details. Reports are never uploaded automatically.
+
+## Palette batch-update mirror benchmark
+
+`benchmarks/perf-overhaul/` holds a self-contained C mirror of
+`PalettedStorage::apply_runtime_updates` (world crate) measuring the SipHash to
+foldhash hasher swap plus the single-unpack/direct-index rewrite shipped with
+the performance overhaul. It needs only `cc`, verifies byte-identical outputs
+across variants by checksum, and reports median ns/op per workload shape
+(single-block updates through whole-layer rewrites). See
+`benchmarks/perf-overhaul/README.md` for methodology and `results.txt` for the
+captured run (4.1x-7.8x faster than the previous implementation across configs).

@@ -1,0 +1,38 @@
+palette apply_runtime_updates mirror benchmark (gcc, CLOCK_MONOTONIC)
+rounds=11 iters/round=120 (interleaved, median of round means)
+
+A bits=1 P=2   U=4    checksum=075818dfcaee76f7
+  V0 sip+2scan (current)        227344 ns/op   allocs/op=15.0   speedup vs V0=1.00x
+  V1 fold+2scan                  78592 ns/op   allocs/op=15.0   speedup vs V0=2.89x
+  V2 fold+cache                  55758 ns/op   allocs/op=16.0   speedup vs V0=4.08x
+  V4 fold+buf+sort               27292 ns/op   allocs/op=15.0   speedup vs V0=8.33x
+  V5 fold+buf+direct (new)       29143 ns/op   allocs/op=16.0   speedup vs V0=7.80x
+
+B bits=3 P=8   U=1    checksum=ec965b11e6e79d8c
+  V0 sip+2scan (current)        193990 ns/op   allocs/op=12.0   speedup vs V0=1.00x
+  V1 fold+2scan                 104489 ns/op   allocs/op=12.0   speedup vs V0=1.86x
+  V2 fold+cache                  57590 ns/op   allocs/op=13.0   speedup vs V0=3.37x
+  V4 fold+buf+sort               30939 ns/op   allocs/op=12.0   speedup vs V0=6.27x
+  V5 fold+buf+direct (new)       31917 ns/op   allocs/op=13.0   speedup vs V0=6.08x
+
+C bits=5 P=24  U=16   checksum=52e5234e2737ed27
+  V0 sip+2scan (current)        255070 ns/op   allocs/op=15.0   speedup vs V0=1.00x
+  V1 fold+2scan                 139373 ns/op   allocs/op=15.0   speedup vs V0=1.83x
+  V2 fold+cache                  89375 ns/op   allocs/op=16.0   speedup vs V0=2.85x
+  V4 fold+buf+sort               43509 ns/op   allocs/op=15.0   speedup vs V0=5.86x
+  V5 fold+buf+direct (new)       44100 ns/op   allocs/op=16.0   speedup vs V0=5.78x
+
+D bits=8 P=180 U=256  checksum=e9739759efeec298
+  V0 sip+2scan (current)        245295 ns/op   allocs/op=15.0   speedup vs V0=1.00x
+  V1 fold+2scan                 171417 ns/op   allocs/op=15.0   speedup vs V0=1.43x
+  V2 fold+cache                 127373 ns/op   allocs/op=16.0   speedup vs V0=1.93x
+  V4 fold+buf+sort               74600 ns/op   allocs/op=15.0   speedup vs V0=3.29x
+  V5 fold+buf+direct (new)       60239 ns/op   allocs/op=16.0   speedup vs V0=4.07x
+
+E bits=4 P=12  U=4096 checksum=2bdd1cecab15eb6b
+  V0 sip+2scan (current)        383864 ns/op   allocs/op=21.0   speedup vs V0=1.00x
+  V1 fold+2scan                 203176 ns/op   allocs/op=21.0   speedup vs V0=1.89x
+  V2 fold+cache                 165674 ns/op   allocs/op=22.0   speedup vs V0=2.32x
+  V4 fold+buf+sort              947393 ns/op   allocs/op=21.0   speedup vs V0=0.41x
+  V5 fold+buf+direct (new)       84615 ns/op   allocs/op=22.0   speedup vs V0=4.54x
+

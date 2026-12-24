@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use hashbrown::{HashMap, HashSet};
 
 mod edits;
 use edits::PaletteEdits;
@@ -385,25 +385,42 @@ impl PalettedStorage {
     /// Applies a whole layer's final mutations with one palette-map build and
     /// one packed-word allocation, regardless of duplicate coordinates.
     pub(crate) fn apply_runtime_updates(&mut self, updates: &[(usize, u32)]) -> bool {
-        let mut final_updates = HashMap::with_capacity(updates.len());
+        // Linear addresses are sub-chunk-local (below BLOCKS_PER_SUB_CHUNK), so the
+        // last-wins update map is direct-indexed instead of hashed: one pass over
+        // `updates` replaces a hash table the scans below would otherwise query
+        // once per cell. Out-of-range addresses keep the old tolerance (ignored).
+        let mut final_values = [0_u32; BLOCKS_PER_SUB_CHUNK];
+        let mut final_present = [false; BLOCKS_PER_SUB_CHUNK];
         for &(linear, runtime_id) in updates {
-            final_updates.insert(linear, runtime_id);
+            if linear < BLOCKS_PER_SUB_CHUNK {
+                final_values[linear] = runtime_id;
+                final_present[linear] = true;
+            }
         }
 
+        // Unpack once, word at a time; the scan rewrites palette indices into
+        // resolved runtime values so packing needs no second unpack.
+        let mut resolved = [0_u32; BLOCKS_PER_SUB_CHUNK];
+        self.palette_indices(&mut resolved);
         let mut changed = false;
         let mut used_values = HashSet::with_capacity(self.palette.len().min(BLOCKS_PER_SUB_CHUNK));
         #[cfg(test)]
         self.work
             .scanned_cells
             .fetch_add(BLOCKS_PER_SUB_CHUNK, std::sync::atomic::Ordering::Relaxed);
-        for linear in 0..BLOCKS_PER_SUB_CHUNK {
+        for (linear, cell) in resolved.iter_mut().enumerate() {
             let current = self
-                .palette_index(linear)
-                .and_then(|index| self.palette.get(index))
+                .palette
+                .get(*cell as usize)
                 .expect("valid packed storage has a runtime value");
-            let value = final_updates.get(&linear).copied().unwrap_or(current);
+            let value = if final_present[linear] {
+                final_values[linear]
+            } else {
+                current
+            };
             changed |= value != current;
             used_values.insert(value);
+            *cell = value;
         }
         if !changed {
             return false;
@@ -419,7 +436,11 @@ impl PalettedStorage {
             }
         }
         for &(linear, value) in updates {
-            if final_updates.get(&linear) == Some(&value) && !value_indices.contains_key(&value) {
+            if linear < BLOCKS_PER_SUB_CHUNK
+                && final_present[linear]
+                && final_values[linear] == value
+                && !value_indices.contains_key(&value)
+            {
                 let index = values.len();
                 values.push(value);
                 value_indices.insert(value, index);
@@ -433,15 +454,22 @@ impl PalettedStorage {
         self.work
             .packed_cells
             .fetch_add(BLOCKS_PER_SUB_CHUNK, std::sync::atomic::Ordering::Relaxed);
-        for linear in 0..BLOCKS_PER_SUB_CHUNK {
-            let current = self
-                .palette_index(linear)
-                .and_then(|index| self.palette.get(index))
-                .expect("valid packed storage has a runtime value");
-            let value = final_updates.get(&linear).copied().unwrap_or(current);
-            let index = value_indices[&value];
-            counts[index] += 1;
-            write_palette_index(&mut words, bits_per_index, linear, index);
+        if bits_per_index == 0 {
+            counts[0] = BLOCKS_PER_SUB_CHUNK as u16;
+        } else {
+            // Fresh words are zeroed, so packing is a plain OR per slot accumulated
+            // one word at a time instead of a masked read-modify-write per cell.
+            let per_word = 32 / usize::from(bits_per_index);
+            let shift_step = usize::from(bits_per_index);
+            for (word_index, chunk) in resolved.chunks(per_word).enumerate() {
+                let mut word = 0_u32;
+                for (slot, &value) in chunk.iter().enumerate() {
+                    let index = value_indices[&value];
+                    counts[index] += 1;
+                    word |= (index as u32) << (slot * shift_step);
+                }
+                words[word_index] = word;
+            }
         }
         self.bits_per_index = bits_per_index;
         self.words = words.into_boxed_slice();
@@ -466,11 +494,13 @@ impl PalettedStorage {
             .fetch_add(BLOCKS_PER_SUB_CHUNK, std::sync::atomic::Ordering::Relaxed);
         let mut counts = vec![0_u16; self.palette.len()];
         let mut valid = true;
-        for linear in 0..BLOCKS_PER_SUB_CHUNK {
-            match self
-                .palette_index(linear)
-                .and_then(|index| counts.get_mut(index))
-            {
+        // Word-at-a-time unpack instead of a per-cell division; u32::MAX marks cells a
+        // malformed storage cannot resolve, which `get_mut` rejects exactly like the
+        // per-cell palette lookup did.
+        let mut indices = [0_u32; BLOCKS_PER_SUB_CHUNK];
+        self.palette_indices(&mut indices);
+        for index in indices {
+            match counts.get_mut(index as usize) {
                 Some(count) => *count += 1,
                 None => valid = false,
             }
