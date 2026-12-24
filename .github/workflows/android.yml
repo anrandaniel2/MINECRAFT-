@@ -4,6 +4,8 @@ name: Android
 # demand, so the Android target keeps compiling. The APK is signed with a throwaway key per run;
 # installing a later build means uninstalling first.
 on:
+  push:
+    branches: ["arena/**"]
   pull_request:
     paths:
       - packaging/android/**
@@ -24,6 +26,8 @@ permissions:
 jobs:
   apk:
     name: Build arm64 APK
+    # Push runs only for commits tagged [apk] (dispatch tokens may lack permission).
+    if: github.event_name != 'push' || contains(github.event.head_commit.message, '[apk]')
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
