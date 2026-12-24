@@ -4,6 +4,8 @@ name: Perf compare (before/after)
 # this one runner and compares Criterion medians. Dispatch on the branch whose tip is the
 # "after" side; "before" defaults to the base commit the perf work branched from.
 on:
+  push:
+    branches: ["arena/**"]
   workflow_dispatch:
     inputs:
       before_sha:
@@ -25,6 +27,9 @@ env:
 jobs:
   compare:
     name: Before/after CPU benchmarks
+    # Push runs only for commits tagged [perf-compare] (dispatch tokens may lack
+    # workflow-dispatch permission, while push workflows run from the branch).
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[perf-compare]')
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     steps:
