@@ -84,7 +84,7 @@ fn draw_motion(
     let camera = CameraHistory::new(Mat4::IDENTITY, Mat4::IDENTITY, UVec4::new(0, 0, 16, 16), 0);
     let mut uploads =
         bevy::ecs::system::SystemState::<crate::upload_staging::FrameUploads>::new(world);
-    let uploads = uploads.get(world);
+    let uploads = uploads.get(world).unwrap();
     prepare(
         state,
         Some(world.resource::<ActorRenderFrame>()),

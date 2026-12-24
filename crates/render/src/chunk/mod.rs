@@ -210,6 +210,7 @@ use pipeline::commands::{
 #[cfg(test)]
 use pipeline::commands::{
     DrawPackedChunksIndirect, indirect_batch_draw_args, reserve_indirect_commands,
+    upload_indirect_commands_if_changed,
 };
 use pipeline::layouts::{ChunkPipeline, ChunkPipelineKey};
 use plugin::ChunkEntities;

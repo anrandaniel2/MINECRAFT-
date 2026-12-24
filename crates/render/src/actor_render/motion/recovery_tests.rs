@@ -56,8 +56,8 @@ impl Fixture {
         world.insert_resource(self.device.clone());
         world.insert_resource(self.queue.clone());
         let mut uploads =
-            bevy::ecs::system::SystemState::<crate::upload_staging::FrameUploads>::new(&world);
-        let uploads = uploads.get(&world);
+            bevy::ecs::system::SystemState::<crate::upload_staging::FrameUploads>::new(&mut world);
+        let uploads = uploads.get(&world).unwrap();
         prepare(
             &mut self.state,
             Some(&self.frame),

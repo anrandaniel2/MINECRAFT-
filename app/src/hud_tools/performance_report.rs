@@ -1,21 +1,23 @@
 //! Samples the client for the performance report and copies it to the clipboard.
 
 use super::debug_overlay::{gpu_line, top_gpu_passes};
-use crate::hud_tools::ReportRequest;
 use crate::camera::dynamic_resolution;
+use crate::hud_tools::ReportRequest;
 use bevy::{prelude::*, time::Real, window::PrimaryWindow};
 use client_shell::{
     menu::{MenuClipboard, MenuRuntime},
-    ui_resources::UiRuntimeResource,
+    ui_resources::{UiPresentationResource, UiRuntimeResource},
 };
 use diagnostics::performance_report::{
     Adapter, Build, Display, FrameMap, FrameTimes, HardHitchMeans, Hardware, LaneStages,
     Percentiles, PerformanceReport, Recent, Settings, StageRow,
 };
 use render_scene::{
-    ChunkOcclusionCulling, FrameLane, RecentPerformance, RuntimeStageProfiler, TerrainCulling,
-    TerrainDrawPath, device_memory::DedicatedGraphicsMemory, shaderpack::ShaderPackStatus,
+    ChunkOcclusionCulling, ChunkRenderQueue, FrameLane, RecentPerformance, RuntimeStageProfiler,
+    TerrainCulling, TerrainDrawPath, UiRenderStatsResource,
+    device_memory::DedicatedGraphicsMemory, shaderpack::ShaderPackStatus,
 };
+use session_world::visibility::CaveVisibilityCache;
 use std::{sync::Arc, time::Duration};
 
 const COPIED: &str = "Performance report copied to the clipboard";
@@ -713,7 +715,10 @@ mod tests {
     fn published_debug_overlay_lines_are_copied_and_redacted() {
         let (mut app, copied) = report_app(None);
         app.world_mut()
-            .resource_mut::<UiRuntimeResource>()
+            .insert_resource(UiPresentationResource(
+                client_ui::test_support::mini_engine_presentation(),
+            ))
+            .resource_mut::<UiPresentationResource>()
             .set_debug_lines(Some(client_ui::ui_runtime::presentation::DebugLines {
                 left: vec![
                     "Mesh: 2 queued / 4 running | light: 0 / 1".into(),

@@ -903,6 +903,9 @@ jobs:
         with:
           go-version: "stable"
           cache: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
       - name: Install Linux desktop development libraries
         run: |
           sudo apt-get update
@@ -924,6 +927,7 @@ jobs:
           }
           run_check fmt cargo fmt --check
           run_check arch cargo run -p architecture --locked -- check --root . --policy tools/architecture/policy.toml --base HEAD^1
+          run_check js24 bash -c 'node --version; node --test $(find web -name "*.test.mjs" -not -path "*/node_modules/*" | sort)'
           run_check web cargo run -p devtool --locked -- check-web
           run_check check-app cargo check -p cinnabar --tests --locked
           run_check clippy-render cargo clippy -p render --all-targets --locked -- -D warnings

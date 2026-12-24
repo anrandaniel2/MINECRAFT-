@@ -147,7 +147,7 @@ impl SlotCursor {
     }
 
     fn room(&self, slot_bytes: u64) -> u64 {
-        slot_bytes.checked_sub(self.start).unwrap_or(0) & !(wgpu::COPY_BUFFER_ALIGNMENT - 1)
+        slot_bytes.saturating_sub(self.start) & !(wgpu::COPY_BUFFER_ALIGNMENT - 1)
     }
 }
 
