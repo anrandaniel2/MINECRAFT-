@@ -922,6 +922,7 @@ jobs:
             "$@" > "/tmp/probe/$name.log" 2>&1
             echo "$name exit=$?"
           }
+          run_check fmt cargo fmt --check
           run_check diagnostics cargo test -p diagnostics --lib --locked
           run_check render-motion cargo test -p render --lib --locked motion
           run_check render-pool cargo test -p render --lib --locked upload_staging
