@@ -49,6 +49,12 @@ desktop build still prefers `shaders/spirv/` on disk when it exists.
 
 ## What is wired, and what is not
 
+A verified build (run 51849643497, ten minutes end to end) produced
+`Cinnabar-0.4.1-arm64-v8a.apk`, 57.8 MB, containing `lib/arm64-v8a/libobsidian.so` (721 KB after
+stripping; the same code is 19 MB on a desktop build before stripping) next to `libc++_shared.so`,
+the Go core (`libbedrock_core.so`), the asset tools and the box64 pieces. The APK is signed with the
+throwaway test key, so installing a later build means uninstalling first.
+
 Wired: window and surface lifecycle, pause/resume (the loop idles instead of submitting), rotation
 and resize, embedded shaders, resource root from the setup activity, touch/key/mouse events into the
 platform queue, startup readiness and failure reporting, Vulkan backend selection on a real device
