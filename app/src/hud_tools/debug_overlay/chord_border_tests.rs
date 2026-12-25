@@ -103,17 +103,13 @@ fn reload_chunks_reports_whether_a_world_is_loaded() {
 #[test]
 fn performance_report_chord_requests_one_report() {
     let mut app = overlay_app();
-    app.init_resource::<super::super::performance_report::ReportRequest>();
+    app.init_resource::<crate::hud_tools::ReportRequest>();
     {
         let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
         keys.press(KeyCode::KeyP);
     }
     app.update();
-    let requested = |app: &App| {
-        app.world()
-            .resource::<super::super::performance_report::ReportRequest>()
-            .0
-    };
+    let requested = |app: &App| app.world().resource::<crate::hud_tools::ReportRequest>().0;
     assert!(!requested(&app), "P alone stays a gameplay key");
     let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
     keys.reset_all();

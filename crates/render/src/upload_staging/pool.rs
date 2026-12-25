@@ -95,6 +95,15 @@ struct Copy {
     bytes: u64,
 }
 
+/// The disjoint `Pool` fields one staging batch borrows together.
+struct Batch<'a> {
+    shape: &'a Shape,
+    slots: &'a mut [Slot],
+    copies: &'a mut Vec<Copy>,
+    stats: &'a mut Stats,
+    cursors: &'a mut [SlotCursor],
+}
+
 /// Where one staged piece lands and whether it extends the newest copy.
 struct Piece {
     slot: usize,
@@ -103,11 +112,52 @@ struct Piece {
     extends: bool,
 }
 
+/// Cached aligned cursor of one slot for the duration of one staged batch. The pool lock
+/// excludes other writers and `encode`, while GPU map callbacks only move slots from
+/// `PENDING` to `READY` or `FAILED`, so an `ACTIVE` slot's cursor cannot change mid-batch.
+#[derive(Clone, Copy)]
+struct SlotCursor {
+    /// Aligned start of free space, or `u64::MAX` when the slot cannot be used.
+    start: u64,
+    /// Whether this slot already holds staged bytes.
+    occupied: bool,
+}
+
+impl SlotCursor {
+    const UNAVAILABLE: Self = Self {
+        start: u64::MAX,
+        occupied: false,
+    };
+
+    fn of(slot: &Slot) -> Self {
+        match slot.state.load(Ordering::Acquire) {
+            READY => Self {
+                start: 0,
+                occupied: false,
+            },
+            ACTIVE => Self {
+                start: slot.offset.div_ceil(wgpu::MAP_ALIGNMENT) * wgpu::MAP_ALIGNMENT,
+                occupied: true,
+            },
+            _ => Self {
+                start: u64::MAX,
+                occupied: false,
+            },
+        }
+    }
+
+    fn room(&self, slot_bytes: u64) -> u64 {
+        slot_bytes.saturating_sub(self.start) & !(wgpu::COPY_BUFFER_ALIGNMENT - 1)
+    }
+}
+
 pub(super) struct Pool {
     shape: Shape,
     device: RenderDevice,
     slots: Vec<Slot>,
     copies: Vec<Copy>,
+    /// Reusable aligned-slot snapshot for one staging batch.
+    cursors: Vec<SlotCursor>,
     /// Fallback bytes since the last growth check.
     missed_bytes: u64,
     pub(super) stats: Stats,
@@ -123,6 +173,7 @@ impl Pool {
             device: device.clone(),
             slots,
             copies: Vec::with_capacity(shape.max_copies),
+            cursors: vec![SlotCursor::UNAVAILABLE; shape.slots],
             missed_bytes: 0,
             stats: Stats::default(),
         }
@@ -168,12 +219,36 @@ impl Pool {
         count: usize,
         write: &impl Fn(usize) -> BufferWrite<'a>,
     ) -> Option<(usize, u64)> {
+        if count == 0 {
+            return None;
+        }
+        // One snapshot replaces an atomic load and alignment division per slot per write.
+        self.cursors
+            .resize(self.slots.len(), SlotCursor::UNAVAILABLE);
+        for (cursor, slot) in self.cursors.iter_mut().zip(self.slots.iter()) {
+            *cursor = SlotCursor::of(slot);
+        }
+        let Self {
+            shape,
+            slots,
+            copies,
+            stats,
+            cursors,
+            ..
+        } = self;
+        let mut batch = Batch {
+            shape,
+            slots,
+            copies,
+            stats,
+            cursors,
+        };
         for index in 0..count {
             let (target, offset, bytes) = write(index);
             if bytes.is_empty() {
                 continue;
             }
-            let staged = self.stage(target, offset, bytes);
+            let staged = stage(&mut batch, target, offset, bytes);
             render_scene::runtime_profile_uploads::record(
                 render_scene::runtime_profile_uploads::UploadKind::Buffer,
                 render_scene::runtime_profile_uploads::UploadPath::Staged,
@@ -182,7 +257,7 @@ impl Pool {
             if staged < bytes.len() as u64 {
                 return Some((index, staged));
             }
-            self.stats.staged_writes += 1;
+            batch.stats.staged_writes += 1;
         }
         None
     }
@@ -227,52 +302,8 @@ impl Pool {
             self.slots.push(slot);
             self.stats.grown_slots += 1;
         }
-    }
-
-    /// Copies as many of `bytes` as fit, extending the newest copy when it abuts; returns
-    /// the staged length, always a whole number of copy-aligned words.
-    fn stage(&mut self, target: &wgpu::Buffer, mut offset: u64, mut bytes: &[u8]) -> u64 {
-        let mut staged = 0;
-        while !bytes.is_empty() {
-            let Some(piece) = self.reserve(target, offset, bytes.len() as u64) else {
-                break;
-            };
-            if !piece.extends && self.copies.len() == self.shape.max_copies {
-                break;
-            }
-            let (head, rest) = bytes.split_at(piece.bytes as usize);
-            let slot = &mut self.slots[piece.slot];
-            slot.state.store(ACTIVE, Ordering::Release);
-            slot.offset = piece.start + piece.bytes;
-            // An extending piece may start mid-word of the mapping granularity.
-            let mapped = piece.start - piece.start % wgpu::MAP_ALIGNMENT;
-            slot.buffer
-                .slice(mapped..slot.offset)
-                .get_mapped_range_mut()
-                .expect("staging range is mapped and unaliased")
-                .slice((piece.start - mapped) as usize..)
-                .copy_from_slice(head);
-            if piece.extends {
-                let newest = self
-                    .copies
-                    .last_mut()
-                    .expect("an extending piece follows a copy");
-                newest.bytes += piece.bytes;
-            } else {
-                self.copies.push(Copy {
-                    slot: piece.slot,
-                    source: piece.start,
-                    target: target.clone(),
-                    offset,
-                    bytes: piece.bytes,
-                });
-            }
-            self.stats.staged_bytes += piece.bytes;
-            staged += piece.bytes;
-            offset += piece.bytes;
-            bytes = rest;
-        }
-        staged
+        self.cursors
+            .resize(self.slots.len(), SlotCursor::UNAVAILABLE);
     }
 
     /// Reports pending command work without creating an encoder for an empty frame.
@@ -288,78 +319,6 @@ impl Pool {
             counts[usize::from(slot.state.load(Ordering::Acquire))] += 1;
         }
         (counts, self.copies.len())
-    }
-
-    /// Uses only mapped slots; incomplete and failed mappings cannot be reused.
-    fn cursor(slot: &Slot) -> Option<u64> {
-        match slot.state.load(Ordering::Acquire) {
-            READY => Some(0),
-            ACTIVE => Some(slot.offset),
-            _ => None,
-        }
-    }
-
-    /// Continues the newest copy in place, else packs a whole write at WebGPU's mapping
-    /// alignment preferring active slots, else splits it into the slot with the most room.
-    fn reserve(&self, target: &wgpu::Buffer, offset: u64, bytes: u64) -> Option<Piece> {
-        let slot_bytes = self.shape.slot_bytes;
-        if let Some(newest) = self.copies.last()
-            && newest.target == *target
-            && newest.offset + newest.bytes == offset
-            && self.slots[newest.slot].offset == newest.source + newest.bytes
-        {
-            let start = newest.source + newest.bytes;
-            let room = slot_bytes.saturating_sub(start) & !(wgpu::COPY_BUFFER_ALIGNMENT - 1);
-            if room > 0 {
-                return Some(Piece {
-                    slot: newest.slot,
-                    start,
-                    bytes: room.min(bytes),
-                    extends: true,
-                });
-            }
-        }
-        let aligned = |slot: &Slot| {
-            Self::cursor(slot).map(|cursor| {
-                let occupied = cursor > 0;
-                (
-                    occupied,
-                    cursor.div_ceil(wgpu::MAP_ALIGNMENT) * wgpu::MAP_ALIGNMENT,
-                )
-            })
-        };
-        for occupied in [true, false] {
-            for (index, slot) in self.slots.iter().enumerate() {
-                if let Some((used, start)) = aligned(slot)
-                    && used == occupied
-                    && start
-                        .checked_add(bytes)
-                        .is_some_and(|end| end <= slot_bytes)
-                {
-                    return Some(Piece {
-                        slot: index,
-                        start,
-                        bytes,
-                        extends: false,
-                    });
-                }
-            }
-        }
-        self.slots
-            .iter()
-            .enumerate()
-            .filter_map(|(index, slot)| {
-                let (_, start) = aligned(slot)?;
-                let room = slot_bytes.checked_sub(start)? & !(wgpu::COPY_BUFFER_ALIGNMENT - 1);
-                (room > 0).then_some((index, start, room))
-            })
-            .max_by_key(|&(index, _, room)| (room, std::cmp::Reverse(index)))
-            .map(|(slot, start, room)| Piece {
-                slot,
-                start,
-                bytes: room.min(bytes),
-                extends: false,
-            })
     }
 
     /// Finds writes that would otherwise execute before an older staged update to the same bytes.
@@ -418,4 +377,108 @@ impl Pool {
             slot.offset = 0;
         }
     }
+}
+
+/// Copies as many of `bytes` as fit, extending the newest copy when it abuts; returns
+/// the staged length, always a whole number of copy-aligned words.
+fn stage(batch: &mut Batch<'_>, target: &wgpu::Buffer, mut offset: u64, mut bytes: &[u8]) -> u64 {
+    let mut staged = 0;
+    while !bytes.is_empty() {
+        let Some(piece) = reserve(batch, target, offset, bytes.len() as u64) else {
+            break;
+        };
+        if !piece.extends && batch.copies.len() == batch.shape.max_copies {
+            break;
+        }
+        let (head, rest) = bytes.split_at(piece.bytes as usize);
+        let slot = &mut batch.slots[piece.slot];
+        slot.state.store(ACTIVE, Ordering::Release);
+        slot.offset = piece.start + piece.bytes;
+        batch.cursors[piece.slot] = SlotCursor {
+            start: slot.offset.div_ceil(wgpu::MAP_ALIGNMENT) * wgpu::MAP_ALIGNMENT,
+            occupied: true,
+        };
+        // An extending piece may start mid-word of the mapping granularity.
+        let mapped = piece.start - piece.start % wgpu::MAP_ALIGNMENT;
+        slot.buffer
+            .slice(mapped..slot.offset)
+            .get_mapped_range_mut()
+            .expect("staging range is mapped and unaliased")
+            .slice((piece.start - mapped) as usize..)
+            .copy_from_slice(head);
+        if piece.extends {
+            let newest = batch
+                .copies
+                .last_mut()
+                .expect("an extending piece follows a copy");
+            newest.bytes += piece.bytes;
+        } else {
+            batch.copies.push(Copy {
+                slot: piece.slot,
+                source: piece.start,
+                target: target.clone(),
+                offset,
+                bytes: piece.bytes,
+            });
+        }
+        batch.stats.staged_bytes += piece.bytes;
+        staged += piece.bytes;
+        offset += piece.bytes;
+        bytes = rest;
+    }
+    staged
+}
+
+/// Continues the newest copy in place, else packs a whole write at WebGPU's mapping
+/// alignment preferring active slots, else splits it into the slot with the most room.
+fn reserve(batch: &Batch<'_>, target: &wgpu::Buffer, offset: u64, bytes: u64) -> Option<Piece> {
+    let slot_bytes = batch.shape.slot_bytes;
+    if let Some(newest) = batch.copies.last()
+        && newest.target == *target
+        && newest.offset + newest.bytes == offset
+        && batch.slots[newest.slot].offset == newest.source + newest.bytes
+    {
+        let start = newest.source + newest.bytes;
+        let room = slot_bytes.saturating_sub(start) & !(wgpu::COPY_BUFFER_ALIGNMENT - 1);
+        if room > 0 {
+            return Some(Piece {
+                slot: newest.slot,
+                start,
+                bytes: room.min(bytes),
+                extends: true,
+            });
+        }
+    }
+    for occupied in [true, false] {
+        for (index, cursor) in batch.cursors.iter().enumerate() {
+            if cursor.occupied == occupied
+                && cursor
+                    .start
+                    .checked_add(bytes)
+                    .is_some_and(|end| end <= slot_bytes)
+            {
+                return Some(Piece {
+                    slot: index,
+                    start: cursor.start,
+                    bytes,
+                    extends: false,
+                });
+            }
+        }
+    }
+    batch
+        .cursors
+        .iter()
+        .enumerate()
+        .filter_map(|(index, cursor)| {
+            let room = cursor.room(slot_bytes);
+            (room > 0).then_some((index, cursor.start, room))
+        })
+        .max_by_key(|&(index, _, room)| (room, std::cmp::Reverse(index)))
+        .map(|(slot, start, room)| Piece {
+            slot,
+            start,
+            bytes: room.min(bytes),
+            extends: false,
+        })
 }

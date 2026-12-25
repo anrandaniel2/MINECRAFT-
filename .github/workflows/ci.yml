@@ -884,3 +884,52 @@ jobs:
       - name: Require every job to pass or be skipped
         if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
         run: exit 1
+
+  agent-probe:
+    name: Agent compile probe
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@1.99.0
+        with:
+          components: clippy
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "stable"
+          cache: false
+      - name: Install Linux desktop development libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes libwayland-dev libxkbcommon-dev libasound2-dev libudev-dev
+      - name: Restore Rust build cache
+        uses: ./.github/actions/build-cache
+      - name: Run checks and post output
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set +e
+          mkdir -p /tmp/probe
+          run_check() {
+            local name="$1"; shift
+            "$@" > "/tmp/probe/$name.log" 2>&1
+            echo "$name exit=$?"
+          }
+          run_check clippy-ws cargo clippy --workspace --all-targets --locked -- -D warnings
+          run_check clippy-features bash -c "cargo clippy -p render --features enhanced --all-targets --locked -- -D warnings; cargo clippy -p cinnabar --no-default-features --locked -- -D warnings; cargo clippy -p cinnabar --features enhanced,developer-control,tracy --locked -- -D warnings; cargo clippy -p cinnabar --features reports --tests --locked -- -D warnings"
+          {
+            echo "Compile probe on $GITHUB_SHA"
+            for f in /tmp/probe/*.log; do
+              echo "## $(basename "$f" .log)"
+              echo '```text'
+              sed -r "s/\x1B\[[0-9;]*[mK]//g" "$f" | grep -n -E "^error|^warning:|-->|panicked at|test result:|FAILED" | head -c 12000
+              echo
+              echo '```'
+            done
+          } > /tmp/probe/comment.md
+          gh pr comment "${{ github.event.pull_request.number }}" --body-file /tmp/probe/comment.md || true

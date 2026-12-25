@@ -205,11 +205,12 @@ use pipeline::commands::{
     prepare_depth_liquid_indirect_batch_draws, prepare_indirect_batch_draws,
     prepare_model_indirect_batch_draws, record_visibility_direct_submission,
     record_visibility_mdi_submissions, sorted_visible_entities,
-    upload_indirect_commands_if_changed,
+    upload_indirect_commands_with_staging,
 };
 #[cfg(test)]
 use pipeline::commands::{
     DrawPackedChunksIndirect, indirect_batch_draw_args, reserve_indirect_commands,
+    upload_indirect_commands_if_changed,
 };
 use pipeline::layouts::{ChunkPipeline, ChunkPipelineKey};
 use plugin::ChunkEntities;

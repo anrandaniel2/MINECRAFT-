@@ -40,6 +40,7 @@ const UTILITY_ACTIONS: &[(&str, u16)] = &[
     ("emote", touch::EMOTE),
     ("debug_overlay", touch::DEBUG_OVERLAY),
     ("player_list", touch::PLAYER_LIST),
+    ("copy_diagnostics", touch::COPY_DIAGNOSTICS),
     ("dismiss_utilities", touch::DISMISS_UTILITIES),
 ];
 

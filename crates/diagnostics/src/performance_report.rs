@@ -34,6 +34,8 @@ pub struct PerformanceReport {
     pub hardware: Hardware,
     pub display: Display,
     pub settings: Settings,
+    /// Live F3 diagnostic counters, redacted like every other line of the report.
+    pub overlay: Vec<String>,
     /// `None` before the first measured frame.
     pub recent: Option<Recent>,
 }
@@ -269,6 +271,17 @@ impl PerformanceReport {
         self.hardware.append(&mut lines);
         self.display.append(&mut lines);
         self.settings.append(&mut lines);
+        let overlay: Vec<_> = self
+            .overlay
+            .iter()
+            .filter(|line| !line.is_empty())
+            .map(|line| Line::from(line.as_str()))
+            .collect();
+        if !overlay.is_empty() {
+            lines.push("".into());
+            lines.push("[Diagnostic counters]".into());
+            lines.extend(overlay);
+        }
         lines.push("".into());
         lines.push("[Last 60 seconds]".into());
         match &self.recent {

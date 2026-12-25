@@ -159,7 +159,7 @@ fn apply_debug_chords(
     mut state: ResMut<DebugOverlayState>,
     mut client_world: ResMut<ClientWorld>,
     mut ui: Option<ResMut<client_shell::ui_resources::UiRuntimeResource>>,
-    mut report: Option<ResMut<super::performance_report::ReportRequest>>,
+    mut report: Option<ResMut<crate::hud_tools::ReportRequest>>,
 ) {
     let now = u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX);
     let chords = state.chords;
@@ -210,7 +210,7 @@ fn apply_debug_chords(
 }
 
 /// Format already-collected GPU statistics without sorting an allocated list.
-fn gpu_line(frame: &GpuFrameTimes, line: &mut String) -> bool {
+pub(super) fn gpu_line(frame: &GpuFrameTimes, line: &mut String) -> bool {
     line.clear();
     let Some(total) = frame.get(RuntimeStage::GpuFrame) else {
         return false;
@@ -386,6 +386,7 @@ fn publish_debug_overlay(
     lines.left.push(state.log_status.refresh(record_session));
     lines.left.push("");
     lines.left.push(state.bindings.hint());
+    lines.right.push(state.bindings.copy_hint());
     let mut published = Some(lines.finish());
     let first_publication = !state.publication_present;
     let changed = presentation
