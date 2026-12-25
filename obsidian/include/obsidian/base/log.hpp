@@ -17,6 +17,7 @@ namespace obsidian::base {
 enum class LogLevel : int { Trace = 0, Debug, Info, Warn, Error, Off };
 
 [[nodiscard]] std::string_view to_string(LogLevel level) noexcept;
+
 [[nodiscard]] bool parse_log_level(std::string_view text, LogLevel& out) noexcept;
 
 // One recorded event. `category` names the subsystem ("vulkan", "streaming", "ui", ...) so a
@@ -29,6 +30,10 @@ struct LogRecord {
 };
 
 using LogSink = std::function<void(const LogRecord&)>;
+
+// Writes one formatted record to wherever the platform expects it: logcat on Android (stderr is
+// not captured there, which made a device build a black box), stderr everywhere else.
+void write_platform(const LogRecord& record);
 
 // Process-global logger. Subsystems never own a logger instance: a single global keeps log
 // order meaningful across threads and keeps the dependency graph acyclic.

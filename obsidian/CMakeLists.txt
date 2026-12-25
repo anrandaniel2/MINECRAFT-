@@ -108,6 +108,11 @@ obsidian_add_library(base SRCS
     src/base/bytes.cpp
     src/base/json.cpp)
 
+if(ANDROID AND TARGET obsidian_base)
+    # logcat is how a device build reports anything at all; stderr goes nowhere there.
+    target_link_libraries(obsidian_base PRIVATE log)
+endif()
+
 obsidian_add_library(math SRCS
     src/math/mat.cpp
     src/math/geom.cpp

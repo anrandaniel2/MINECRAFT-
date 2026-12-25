@@ -266,7 +266,11 @@ base::Status Swapchain::create_swapchain(Extent2D requested) {
     info.imageArrayLayers = 1;
     info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
     info.preTransform = capabilities.currentTransform;
-    info.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+    // Android composites our surface itself; OPAQUE is what it offers, but a driver that only
+    // advertises INHERIT must not fail the whole swapchain.
+    info.compositeAlpha = (capabilities.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR)
+                              ? VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR
+                              : VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
     info.presentMode = pick_present_mode(modes);
     info.clipped = VK_TRUE;
     info.oldSwapchain = swapchain_ == VK_NULL_HANDLE ? VK_NULL_HANDLE : swapchain_;

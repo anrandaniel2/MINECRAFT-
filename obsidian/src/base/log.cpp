@@ -9,6 +9,10 @@
 
 #include "obsidian/base/time.hpp"
 
+#if defined(__ANDROID__)
+#include <android/log.h>
+#endif
+
 namespace obsidian::base {
 namespace {
 
@@ -18,16 +22,33 @@ std::mutex& sink_mutex() {
 }
 
 LogSink& default_sink() {
-    static LogSink sink = [](const LogRecord& record) {
-        std::fprintf(stderr, "[%8.3f] %-5s %-11s %.*s\n", record.timestamp_seconds,
-                     std::string(to_string(record.level)).c_str(),
-                     std::string(record.category).c_str(),
-                     static_cast<int>(record.message.size()), record.message.data());
-    };
+    static LogSink sink = [](const LogRecord& record) { write_platform(record); };
     return sink;
 }
 
 }  // namespace
+
+void write_platform(const LogRecord& record) {
+#if defined(__ANDROID__)
+    int priority = ANDROID_LOG_INFO;
+    switch (record.level) {
+        case LogLevel::Trace: priority = ANDROID_LOG_VERBOSE; break;
+        case LogLevel::Debug: priority = ANDROID_LOG_DEBUG; break;
+        case LogLevel::Info: priority = ANDROID_LOG_INFO; break;
+        case LogLevel::Warn: priority = ANDROID_LOG_WARN; break;
+        case LogLevel::Error: priority = ANDROID_LOG_ERROR; break;
+        case LogLevel::Off: return;
+    }
+    // Lets the whole engine log at trace level; the tag keeps one grep useful on device.
+    __android_log_print(priority, "obsidian", "%s: %.*s", std::string(record.category).c_str(),
+                        static_cast<int>(record.message.size()), record.message.data());
+#else
+    std::fprintf(stderr, "[%8.3f] %-5s %-11s %.*s\n", record.timestamp_seconds,
+                 std::string(to_string(record.level)).c_str(),
+                 std::string(record.category).c_str(),
+                 static_cast<int>(record.message.size()), record.message.data());
+#endif
+}
 
 std::string_view to_string(LogLevel level) noexcept {
     switch (level) {

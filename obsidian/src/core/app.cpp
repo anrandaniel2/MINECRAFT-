@@ -31,10 +31,8 @@ namespace {
 constexpr std::uint64_t kScreenshotWarmupFrames = 90;
 
 void log_sink(const base::LogRecord& record) {
-    std::fprintf(stderr, "[%8.3f] %-5s %-9s %.*s\n", record.timestamp_seconds,
-                 std::string(base::to_string(record.level)).c_str(),
-                 std::string(record.category).c_str(),
-                 static_cast<int>(record.message.size()), record.message.data());
+    // One writer for every build: logcat on Android, stderr elsewhere.
+    base::write_platform(record);
 }
 
 float tick_alpha(float accumulator) {
@@ -190,8 +188,9 @@ base::Status App::create_device() {
             OBS_INFO("app", "vulkan device: %s", device_->caps().device_name.c_str());
             return base::Status{};
         }
-        OBS_WARN("app", "Vulkan unavailable (%s); using the reference rasteriser",
-                 std::string(created.error().message()).c_str());
+        // Loud on purpose: the CPU rasteriser is a fallback for a broken driver, not a way to play.
+        OBS_ERROR("app", "Vulkan unavailable (%s); falling back to the CPU rasteriser",
+                  std::string(created.error().message()).c_str());
 #else
         OBS_WARN("app", "Vulkan backend not compiled in; using the reference rasteriser");
 #endif

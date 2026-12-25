@@ -47,6 +47,18 @@ desktop build still prefers `shaders/spirv/` on disk when it exists.
 4. Per frame the engine drains Android's `AInputQueue` (`android::pump_input`) and folds hardware
    mouse/keyboard ingress latched by the Java listeners into the same platform event queue.
 
+## Reading a device crash
+
+The client logs through `base::Log`, which writes to **logcat** on Android (`adb logcat -s obsidian`);
+stderr goes nowhere there, so before that change a device build was a black box and only a tombstone
+told us anything. A tombstone names the aborting frame directly: the first one we received ended in
+`LightEngine::initialize_column` on a `ThreadPool` worker, which is why light is now seeded by the
+thread that installs the column (`world_tests`, `docs/parity.md`).
+
+That tombstone also showed the engine running on the **reference (CPU) rasteriser**: Vulkan
+initialisation failed on the device and the client fell back, logging the reason at error level. Pull
+`adb logcat -s obsidian` for a line starting `Vulkan unavailable (` to see which call refused.
+
 ## What is wired, and what is not
 
 A verified build (run 51849643497, ten minutes end to end) produced
