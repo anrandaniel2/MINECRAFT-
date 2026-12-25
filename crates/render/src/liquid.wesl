@@ -372,15 +372,28 @@ fn sample_texture_ref(texture_ref: u32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f
     return textureSampleGrad(terrain_gamma_page_4, block_sampler, uv * texture_uv_scale(texture_ref), layer, dx * scale, dy * scale);
 }
 
-fn apply_distance_fog(colour: vec3<f32>, world_position: vec3<f32>) -> vec3<f32> {
-    let distance_to_camera = distance(world_position, view.world_position);
-    let fog = clamp(
-        (distance_to_camera - atmosphere.fog_color_start.w)
-            / max(atmosphere.fog_end_time.x - atmosphere.fog_color_start.w, 0.0001),
+// Fragments inside the near edge or past the far edge have the exact end
+// amounts; only the graded band between them needs the root and division.
+fn liquid_fog_amount(world_position: vec3<f32>) -> f32 {
+    let start = atmosphere.fog_color_start.w;
+    let end = atmosphere.fog_end_time.x;
+    let to_camera = world_position - view.world_position;
+    let distance_squared = dot(to_camera, to_camera);
+    if (start >= 0.0 && distance_squared <= start * start) {
+        return 0.0;
+    }
+    if (end > start && distance_squared >= end * end) {
+        return 1.0;
+    }
+    return clamp(
+        (sqrt(distance_squared) - start) / max(end - start, 0.0001),
         0.0,
         1.0,
     );
-    return mix(colour, atmosphere.fog_color_start.rgb, fog);
+}
+
+fn apply_distance_fog(colour: vec3<f32>, world_position: vec3<f32>) -> vec3<f32> {
+    return mix(colour, atmosphere.fog_color_start.rgb, liquid_fog_amount(world_position));
 }
 
 // Native liquid vertex colours are byte-quantized tint * face shade, without AO.
@@ -394,8 +407,7 @@ in: VertexOutput) -> vec3<f32> {
     let tint_gamma = tint_to_gamma(vec4(tint_linear, 1.0)).rgb;
     let face_tint = floor(clamp(tint_gamma * in.native_face_shade, vec3(0.0), vec3(1.0)) * 255.0 + vec3(0.0001)) / 255.0;
     let base_gamma = sampled_gamma * face_tint * point_lit_terrain_light_colour(in.native_light_levels, in.world_position);
-    let distance_to_camera = distance(in.world_position, view.world_position);
-    let fog = clamp((distance_to_camera - atmosphere.fog_color_start.w) / max(atmosphere.fog_end_time.x - atmosphere.fog_color_start.w, 0.0001), 0.0, 1.0);
+    let fog = liquid_fog_amount(in.world_position);
     return mix(base_gamma, atmosphere.fog_gamma.rgb, fog);
 }
 

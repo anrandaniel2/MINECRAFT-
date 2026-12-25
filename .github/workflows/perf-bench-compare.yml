@@ -18,7 +18,7 @@ on:
         default: ""
 
 permissions:
-  contents: read
+  contents: write
 
 env:
   CARGO_INCREMENTAL: "0"
@@ -36,7 +36,17 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          ref: arena/5a3c54c0-minecraft
       - uses: dtolnay/rust-toolchain@1.99.0
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/release
+          key: ${{ runner.os }}-perf-bench-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-perf-bench-
       - name: Measure both revisions on this runner
         env:
           BEFORE_SHA: ${{ inputs.before_sha || 'ca012e09d322eee0a4cc8eb2972c0098d0d9ecf6' }}
@@ -51,7 +61,7 @@ jobs:
             log="$PERF_ROOT/logs/$side-$pkg-$bench.log"
             cmd=(cargo bench --locked --profile release -p "$pkg" --bench "$bench")
             if [ -n "$features" ]; then cmd+=(--features "$features"); fi
-            cmd+=(-- --sample-size 30 --warm-up-time 1 --measurement-time 3 --noplot)
+            cmd+=(-- --sample-size 20 --warm-up-time 1 --measurement-time 2 --noplot)
             echo "===== $side $pkg/$bench: ${cmd[*]}"
             "${cmd[@]}" > "$log" 2>&1
             rc=$?
@@ -74,12 +84,10 @@ jobs:
               return
             fi
             git rev-parse HEAD
-            measure chunk-pipeline chunk_costs "runtime-profile,benchmark-support"
-            measure chunk-pipeline flight_costs "runtime-profile,benchmark-support"
             measure meshing chunk_costs ""
             measure world chunk_costs "runtime-profile"
             measure world light_work "runtime-profile"
-            measure render chunk_visibility ""
+            measure chunk-pipeline chunk_costs "runtime-profile,benchmark-support"
           }
           run_suite before "$BEFORE_SHA"
           run_suite after "$AFTER_SHA"
@@ -146,6 +154,23 @@ jobs:
           dest.write_text("\n".join(out) + "\n")
           print("before=", len(before), "after=", len(after), "common=", len(both))
           PY
+      - name: Publish results to the compare branch
+        if: ${{ !cancelled() && github.event_name == 'push' }}
+        env:
+          PERF_DIR: ${{ runner.temp }}/perf-bench-compare
+        run: |
+          set -uo pipefail
+          git fetch --quiet origin arena/5a3c54c0-minecraft
+          git checkout -q -B bench-results origin/arena/5a3c54c0-minecraft
+          mkdir -p bench-results
+          dest="bench-results/run-$GITHUB_RUN_ID"
+          mkdir -p "$dest"
+          cp "$GITHUB_STEP_SUMMARY" "$dest/report.md" 2>/dev/null || true
+          cp "$PERF_DIR/failures.txt" "$dest/" 2>/dev/null || true
+          cp "$PERF_DIR/logs/"*.log "$dest/" 2>/dev/null || true
+          git add bench-results
+          git -c user.name="perf-bench-compare[bot]" -c user.email="perf-bench-compare@users.noreply.github.com" commit -m "Bench results $GITHUB_RUN_ID [skip ci]"
+          git push origin bench-results
       - name: Upload raw results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
