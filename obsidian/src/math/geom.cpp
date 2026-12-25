@@ -1,5 +1,6 @@
 #include "obsidian/math/geom.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 namespace obsidian::math {
