@@ -616,7 +616,7 @@ settings! {
         [(SettingPanel::VideoPerformance, 4)], [SettingsGroup::Video], None, None;
     RenderScaleSharpen => "render_scale_sharpen", toggle("FSR Sharpness", ui::DEFAULT_RENDER_SCALE_SHARPEN),
         [(SettingPanel::VideoPerformance, 5)], [SettingsGroup::Video], None, None;
-    DynamicResolution => "dynamic_resolution", toggle("Dynamic Resolution", false),
+    DynamicResolution => "dynamic_resolution", toggle("Dynamic Resolution", ui::DEFAULT_DYNAMIC_RESOLUTION),
         [(SettingPanel::VideoPerformance, 6)], [SettingsGroup::Video], None, None;
     DynamicLights => "dynamic_lights", toggle("Dynamic Lights", false),
         [(SettingPanel::VideoGraphics, 5)], [SettingsGroup::Video], None, None;

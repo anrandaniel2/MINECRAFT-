@@ -23,7 +23,7 @@ Upscaling pipelines compile only when scaling or Dynamic Resolution is enabled; 
 
 ## Dynamic Resolution
 
-**Settings > Video > Performance > Dynamic Resolution** is off by default. When on, it lowers
+**Settings > Video > Performance > Dynamic Resolution** is off by default on desktop and on for mobile, where sustained GPU load throttles hard enough to spiral single-digit frame rates. When on, it lowers
 the world resolution while the graphics hardware misses the frame rate, then restores it.
 **Render Resolution** is the maximum and is never changed; the lowest value is 50%. At a
 Render Resolution of 55% or less there is no lower step, so nothing changes.

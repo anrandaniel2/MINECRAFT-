@@ -143,21 +143,43 @@ fn sky_cross(a: vec2<f32>, b: vec2<f32>) -> f32 {
 }
 
 // Finds the same decagon wedge in at most three bisections, including its asymmetric seam.
+// The bisection tree is written against literal rim points: indexing SKY_RING
+// dynamically makes some mobile compilers spill the constant array to local
+// memory, where every sky pixel would pay a private-memory round trip.
 fn sky_sector(point: vec2<f32>) -> u32 {
-    var lower = 0u;
-    var upper = 5u;
     if (point.y < 0.0) {
         // The fifth stored rim point is slightly below the negative X axis.
-        if (point.x < 0.0 && sky_cross(SKY_RING[5], point) < 0.0) { return 4u; }
-        lower = 5u;
-        upper = 10u;
+        if (point.x < 0.0 && sky_cross(vec2(-1.0, -0.0000000874227766), point) < 0.0) { return 4u; }
+        if (sky_cross(vec2(-0.309017092, -0.951056480), point) >= 0.0) {
+            if (sky_cross(vec2(0.309017122, -0.951056480), point) >= 0.0) {
+                return select(8u, 9u, sky_cross(vec2(0.809016943, -0.587785304), point) >= 0.0);
+            }
+            return 7u;
+        }
+        return select(5u, 6u, sky_cross(vec2(-0.809016764, -0.587785542), point) >= 0.0);
     }
-    while (upper - lower > 1u) {
-        let middle = (lower + upper) / 2u;
-        if (sky_cross(SKY_RING[middle], point) >= 0.0) { lower = middle; }
-        else { upper = middle; }
+    if (sky_cross(vec2(0.309016973, 0.951056540), point) >= 0.0) {
+        if (sky_cross(vec2(-0.309017152, 0.951056480), point) >= 0.0) {
+            return select(3u, 4u, sky_cross(vec2(-0.809017062, 0.587785184), point) >= 0.0);
+        }
+        return 2u;
     }
-    return lower;
+    return select(0u, 1u, sky_cross(vec2(0.809017003, 0.587785244), point) >= 0.0);
+}
+
+// The rim point for a literal-index edge, selected rather than array-indexed (see sky_sector).
+fn sky_ring_at(index: u32) -> vec2<f32> {
+    var point = vec2(1.0, 0.0);
+    point = select(point, vec2(0.809017003, 0.587785244), index == 1u);
+    point = select(point, vec2(0.309016973, 0.951056540), index == 2u);
+    point = select(point, vec2(-0.309017152, 0.951056480), index == 3u);
+    point = select(point, vec2(-0.809017062, 0.587785184), index == 4u);
+    point = select(point, vec2(-1.0, -0.0000000874227766), index == 5u);
+    point = select(point, vec2(-0.809016764, -0.587785542), index == 6u);
+    point = select(point, vec2(-0.309017092, -0.951056480), index == 7u);
+    point = select(point, vec2(0.309017122, -0.951056480), index == 8u);
+    point = select(point, vec2(0.809016943, -0.587785304), index == 9u);
+    return point;
 }
 
 // Intersects the Y256 fan scaled by2000 and retains its barycentric colour interpolation.
@@ -165,8 +187,8 @@ fn native_sky_fog_weight(ray: vec3<f32>) -> f32 {
     if (ray.y <= 0.0) { return 1.0; }
     let point = ray.xz * (256.0 / 2000.0) / ray.y;
     let index = sky_sector(point);
-    let a = SKY_RING[index];
-    let b = SKY_RING[(index + 1u) % 10u];
+    let a = sky_ring_at(index);
+    let b = sky_ring_at(select(index + 1u, 0u, index == 9u));
     let determinant = sky_cross(a, b);
     let alpha = sky_cross(point, b) / determinant;
     let beta = sky_cross(a, point) / determinant;
@@ -180,9 +202,12 @@ fn native_sky_fog_weight(ray: vec3<f32>) -> f32 {
 // image-right and this rotating image-down basis. A world-up cross product
 // instead flips both texture axes as the celestial body crosses the zenith.
 fn celestial_uv(ray: vec3<f32>, direction: vec3<f32>, half_extent: f32) -> vec3<f32> {
+    let facing = dot(ray, direction);
+    // Behind the body the coverage below is zero and callers discard on it
+    // without sampling, so the local coordinates never need the division.
+    if (facing <= 0.0) { return vec3(0.0); }
     let right = vec3(0.0, 0.0, 1.0);
     let image_down = normalize(vec3(direction.y, -direction.x, 0.0));
-    let facing = dot(ray, direction);
     let local = vec2(dot(ray, right), dot(ray, image_down)) / max(facing, 0.0001) / half_extent;
     let inside = facing > 0.0 && max(abs(local.x), abs(local.y)) <= 1.0;
     let coverage = select(0.0, 1.0, inside);

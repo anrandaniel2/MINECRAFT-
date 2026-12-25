@@ -27,6 +27,16 @@ const fn default_anti_aliasing_samples(mobile: bool) -> u32 {
     if mobile { 1 } else { 2 }
 }
 
+/// Whether dynamic resolution starts on: mobile GPUs throttle under sustained
+/// full-screen load (looking up at the horizon is the worst case), and the
+/// stepper is the only mechanism that trades pixels for frame time before the
+/// spiral reaches single digits. Desktop starts off, as before.
+pub const DEFAULT_DYNAMIC_RESOLUTION: bool = default_dynamic_resolution(MOBILE_PLATFORM);
+
+const fn default_dynamic_resolution(mobile: bool) -> bool {
+    mobile
+}
+
 /// Lowest supported world-rendering resolution relative to the output.
 pub const MIN_RENDER_SCALE_PERCENT: u8 = 10;
 /// Native world-rendering resolution relative to the output.
@@ -310,7 +320,7 @@ impl Default for VideoSettings {
             anti_aliasing_samples: DEFAULT_ANTI_ALIASING_SAMPLES,
             render_scale_percent: DEFAULT_RENDER_SCALE_PERCENT,
             render_scale_sharpen: DEFAULT_RENDER_SCALE_SHARPEN,
-            dynamic_resolution: false,
+            dynamic_resolution: DEFAULT_DYNAMIC_RESOLUTION,
             motion_blur: MotionBlurQuality::default(),
             smaa_mode: DEFAULT_SMAA_MODE,
             ui_scale: 1.0,

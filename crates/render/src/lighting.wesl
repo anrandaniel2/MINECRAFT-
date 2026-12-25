@@ -9,13 +9,31 @@ fn cutout_sample(texels: array<vec4<f32>, 4>, fraction: vec2<f32>, footprint: ve
     let coverage = mix(mix(mask.x, mask.y, weight.x), mix(mask.z, mask.w, weight.x), weight.y);
     var colour = texels[0];
     var nearest = 1000000.0;
-    for (var index = 0u; index < 4u; index++) {
-        let offset = fraction - vec2(f32(index & 1u), f32(index >> 1u));
-        let distance_squared = dot(offset, offset);
-        if (texels[index].a >= threshold && distance_squared < nearest) {
-            colour = texels[index];
-            nearest = distance_squared;
-        }
+    // Unrolled with literal indices: a loop-carried dynamic index into the
+    // local texel array can spill it to private memory on mobile compilers.
+    let offset0 = fraction;
+    let offset1 = fraction - vec2(1.0, 0.0);
+    let offset2 = fraction - vec2(0.0, 1.0);
+    let offset3 = fraction - vec2(1.0);
+    let distance0 = dot(offset0, offset0);
+    let distance1 = dot(offset1, offset1);
+    let distance2 = dot(offset2, offset2);
+    let distance3 = dot(offset3, offset3);
+    if (texels[0].a >= threshold && distance0 < nearest) {
+        colour = texels[0];
+        nearest = distance0;
+    }
+    if (texels[1].a >= threshold && distance1 < nearest) {
+        colour = texels[1];
+        nearest = distance1;
+    }
+    if (texels[2].a >= threshold && distance2 < nearest) {
+        colour = texels[2];
+        nearest = distance2;
+    }
+    if (texels[3].a >= threshold && distance3 < nearest) {
+        colour = texels[3];
+        nearest = distance3;
     }
     return CutoutSample(coverage, colour);
 }
