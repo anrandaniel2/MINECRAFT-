@@ -69,8 +69,9 @@ build with `--screenshot` and look at the PNG before touching the device:
 obsidian --screenshot=/tmp/shot.png --backend=reference --width=640 --height=360
 ```
 
-`docs/black-screen-fix.png` is that capture (320x180) after the fixes below: sky, lit terrain and the
-HUD instead of one flat colour.
+The capture after the fixes below holds sky, lit terrain and the HUD instead of one flat colour; the
+repository's architecture policy forbids committed images, so it stays out of the tree — regenerate it
+with the command above.
 
 1. **Viewport was the maximum swapchain extent.** `render_graph` stamped every pass with
    `caps().max_swapchain_extent` (16384x16384 on desktop) instead of leaving the area empty so the
