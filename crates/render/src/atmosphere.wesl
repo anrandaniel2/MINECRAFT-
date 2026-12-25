@@ -295,11 +295,13 @@ fn atmosphere_fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     var colour = native_sky_colour(native_sky_fog_weight(ray), in.zenith_gamma, in.horizon_gamma);
 
-    let sun_direction = normalize(atmosphere.sun_direction_daylight.xyz);
+    // The upload guarantees unit directions (sin/cos pairs, moon negated), so
+    // renormalizing per pixel would only repeat two roots over the sky.
+    let sun_direction = atmosphere.sun_direction_daylight.xyz;
     let sun = sample_sun(ray, sun_direction);
     colour = composite_celestial(colour, sun.rgb, sun.a);
 
-    let moon_direction = normalize(atmosphere.moon_direction_phase.xyz);
+    let moon_direction = atmosphere.moon_direction_phase.xyz;
     let moon = sample_moon(ray, moon_direction);
     colour = composite_celestial(colour, moon.rgb, moon.a);
 

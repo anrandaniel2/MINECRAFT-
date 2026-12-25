@@ -117,7 +117,10 @@ fn texture_page(reference: u32) -> u32 {
 
 // A grid exposes the upper-left rectangle while retaining its original neighbouring texels.
 fn texture_uv_scale(reference: u32) -> f32 {
-    return exp2(-f32((reference >> GPU_TEXTURE_GRID_SHIFT) & TERRAIN_QUAD_SHIFT_MASK));
+    // The grid shift is a small non-negative integer, so 2^-k is exact as a
+    // power-of-two float; building its exponent bits avoids the exp2 unit.
+    let shift = (reference >> GPU_TEXTURE_GRID_SHIFT) & TERRAIN_QUAD_SHIFT_MASK;
+    return bitcast<f32>((127u - shift) << 23u);
 }
 
 // Models scale their authored UV rectangle without repeating greedy cube coordinates.

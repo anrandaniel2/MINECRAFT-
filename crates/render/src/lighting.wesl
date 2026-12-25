@@ -210,9 +210,14 @@ fn terrain_light_colour(levels: vec2<f32>) -> vec3<f32> {
     let lower = vec2<u32>(floor(coordinate));
     let upper = min(lower + vec2(1u), vec2(last));
     let fraction = coordinate - vec2<f32>(lower);
+    // Offsets from the lower texel (0 or 1 per axis), so each corner index is
+    // one addition instead of rebuilding both packed coordinates.
+    let origin = lower.x | (lower.y << 4u);
+    let step_x = upper.x - lower.x;
+    let step_y = (upper.y - lower.y) << 4u;
     return mix(
-        mix(native_light_texel(lower.x | (lower.y << 4u)), native_light_texel(upper.x | (lower.y << 4u)), fraction.x),
-        mix(native_light_texel(lower.x | (upper.y << 4u)), native_light_texel(upper.x | (upper.y << 4u)), fraction.x),
+        mix(native_light_texel(origin), native_light_texel(origin + step_x), fraction.x),
+        mix(native_light_texel(origin + step_y), native_light_texel(origin + step_x + step_y), fraction.x),
         fraction.y,
     );
 }
