@@ -1,0 +1,150 @@
+name: Perf bench compare
+
+# Runs the CPU Criterion suites (meshing, world, chunk-pipeline, chunk visibility) at two
+# revisions on this one runner and compares medians in the job summary. Dispatch-only and
+# report-only: wall-clock time never gates a change (see docs/benchmarks.md).
+on:
+  workflow_dispatch:
+    inputs:
+      before_sha:
+        description: "Before revision (SHA)"
+        type: string
+        default: "ca012e09d322eee0a4cc8eb2972c0098d0d9ecf6"
+      after_sha:
+        description: "After revision (SHA, empty = dispatched ref tip)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  compare:
+    name: Before/after CPU benchmarks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@1.99.0
+      - name: Measure both revisions on this runner
+        env:
+          BEFORE_SHA: ${{ inputs.before_sha }}
+          AFTER_SHA: ${{ inputs.after_sha || github.sha }}
+        run: |
+          set -uo pipefail
+          PERF_ROOT="$RUNNER_TEMP/perf-bench-compare"
+          mkdir -p "$PERF_ROOT/logs"
+          : > "$PERF_ROOT/failures.txt"
+          measure() {
+            pkg="$1"; bench="$2"; features="$3"
+            log="$PERF_ROOT/logs/$side-$pkg-$bench.log"
+            cmd=(cargo bench --locked --profile release -p "$pkg" --bench "$bench")
+            if [ -n "$features" ]; then cmd+=(--features "$features"); fi
+            cmd+=(-- --sample-size 30 --warm-up-time 1 --measurement-time 3 --noplot)
+            echo "===== $side $pkg/$bench: ${cmd[*]}"
+            "${cmd[@]}" > "$log" 2>&1
+            rc=$?
+            tail -5 "$log"
+            if [ "$rc" -ne 0 ]; then
+              echo "$side $pkg/$bench rc=$rc" >> "$PERF_ROOT/failures.txt"
+            fi
+            if [ -d target/criterion ]; then
+              dest="$PERF_ROOT/$side/$pkg-$bench"
+              mkdir -p "$dest"
+              cp -r target/criterion/. "$dest/"
+              rm -rf target/criterion
+            fi
+          }
+          run_suite() {
+            side="$1"; sha="$2"
+            echo "===== suite $side @ $sha ====="
+            if ! git checkout -f "$sha"; then
+              echo "$side checkout $sha FAILED" >> "$PERF_ROOT/failures.txt"
+              return
+            fi
+            git rev-parse HEAD
+            measure chunk-pipeline chunk_costs "runtime-profile,benchmark-support"
+            measure chunk-pipeline flight_costs "runtime-profile,benchmark-support"
+            measure meshing chunk_costs ""
+            measure world chunk_costs "runtime-profile"
+            measure world light_work "runtime-profile"
+            measure render chunk_visibility ""
+          }
+          run_suite before "$BEFORE_SHA"
+          run_suite after "$AFTER_SHA"
+          echo "measurement finished"
+      - name: Compare medians into the job summary
+        if: ${{ !cancelled() }}
+        env:
+          BEFORE_SHA: ${{ inputs.before_sha }}
+          AFTER_SHA: ${{ inputs.after_sha || github.sha }}
+        run: |
+          python3 - "$RUNNER_TEMP/perf-bench-compare" "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json, math, os, sys
+          from pathlib import Path
+          root = Path(sys.argv[1]); dest = Path(sys.argv[2])
+          def read(side):
+              found = {}
+              for est in sorted(root.glob(side + "/**/new/estimates.json")):
+                  try:
+                      bench_json = json.loads(est.with_name("benchmark.json").read_text())
+                      median = json.loads(est.read_text())["median"]["point_estimate"]
+                  except Exception as e:
+                      print("skip", est, e); continue
+                  if isinstance(median, (int, float)) and math.isfinite(median) and median > 0:
+                      found[bench_json["full_id"]] = median
+              return found
+          before, after = read("before"), read("after")
+          out = [
+              "## Perf bench compare (same runner, Criterion medians)",
+              "",
+              "- before: `" + os.environ.get("BEFORE_SHA", "") + "` (" + str(len(before)) + " cases)",
+              "- after: `" + os.environ.get("AFTER_SHA", "") + "` (" + str(len(after)) + " cases)",
+              "",
+          ]
+          failures_path = root / "failures.txt"
+          failures = failures_path.read_text().strip() if failures_path.is_file() else ""
+          if failures:
+              out += ["### Bench failures", "", "```", failures, "```", ""]
+          both = sorted(before.keys() & after.keys())
+          if both:
+              out += [
+                  "Medians are nanoseconds per iteration; negative change = faster after. "
+                  "flight_costs medians are stream-work nanoseconds per simulated 240 Hz frame step.",
+                  "",
+                  "| Benchmark | Before (ns) | After (ns) | Change |",
+                  "|---|---:|---:|---:|",
+              ]
+              for key in both:
+                  b, a = before[key], after[key]
+                  out.append(f"| {key} | {b:,.0f} | {a:,.0f} | {(a / b - 1) * 100:+.2f}% |")
+              geo = math.expm1(sum(math.log(after[k] / before[k]) for k in both) / len(both)) * 100
+              out += ["", f"Geomean change across {len(both)} common cases: {geo:+.2f}%", ""]
+          else:
+              out += ["No common benchmark cases were measured on both sides.", ""]
+          only = sorted(before.keys() ^ after.keys())
+          if only:
+              out += ["Cases present on only one side (excluded):", ""]
+              out += ["- " + m + " (before=" + str(before.get(m)) + ", after=" + str(after.get(m)) + ")" for m in only]
+              out.append("")
+          logs = root / "logs"
+          if logs.is_dir():
+              for log in sorted(logs.glob("*.log")):
+                  lines = log.read_text(errors="ignore").splitlines()[-20:]
+                  out += [f"### Log tail: {log.name}", "", "```text"] + lines + ["```", ""]
+          dest.write_text("\n".join(out) + "\n")
+          print("before=", len(before), "after=", len(after), "common=", len(both))
+          PY
+      - name: Upload raw results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: perf-bench-compare
+          path: ${{ runner.temp }}/perf-bench-compare
+          if-no-files-found: warn
