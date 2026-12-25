@@ -1,88 +1,99 @@
-# Repository agent instructions
+# Obsidian agent instructions
 
-Cinnabar is a Rust Bedrock client with a Go core, written as original code. Base Bedrock behavior on identified references, never memory or Java Edition assumptions. Label provisional approximations incomplete in `plan.md`; they close no parity gate. Preserve accurate license notices and attribution.
+Obsidian is a native C++ Minecraft Bedrock client with its own Vulkan renderer, tuned for mobile
+CPUs and GPUs. It replaces the Rust client in this repository, which stays the behavioral reference
+until a replacement is validated. The Go core (`core/`) is the networking layer and is preserved.
 
-## Maintainer setup
+## Scope and hard limits
 
-Before agent work, maintainers clone [cinnabar-internal](https://github.com/cinnabar-mc/cinnabar-internal#developer-setup) separately, follow its Developer setup for each new Cinnabar clone (linked worktrees share its Git guards), review hook trust and restart agent sessions. Read its `AGENTS.md` and `projects/cinnabar/AGENTS.md` alongside this file.
+- **Do not modify `core/`, `go.work`, or any Go file.** Go multiplayer (Xbox auth, Bedrock protocol,
+  RakNet, NetherNet, Realms, encryption, resource-pack transfer) is out of scope. Obsidian talks to it
+  only through the existing local stream contract in `crates/bridge/` and `core/internal/bridgecontract`.
+- Do not delete or rewrite the Rust crates while a C++ replacement is unvalidated. Port one owner at a
+  time, using the Rust crate as the oracle for observable behavior.
+- Do not claim parity, performance or platform support without a test or measurement that shows it.
+  Label every unverified item as unverified in `obsidian/README.md`.
+- Never commit game assets, Mojang files, `.local/` carriers, credentials, traces or captures.
 
-Internal notes and agent reports stay in the private checkout; implementation, tests and contributor docs belong here. Contributors need no private access.
+## Layout
 
-| Read | When |
+| Path | Owns |
 | --- | --- |
-| [Build workflow](docs/agents/multi-agent-workflow.md) | Worktrees, build limits, verification |
-| [Vanilla comparison](docs/agents/live-testing.md#vanilla-comparison) | Every new or changed behavior with a Bedrock counterpart |
-| [Live testing](docs/agents/live-testing.md) | Rendered frames, profiling, acceptance gates |
-| [Client MCP](docs/agents/client-mcp.md) | Scripted client input and recordings |
+| `obsidian/src/bridge` | Local stream to the Go core: frame codec, endpoint discovery, session client. |
+| `obsidian/src/render` | Vulkan device, queue and swapchain code; device-selection policy. |
+| `obsidian/src/...` (future) | World, meshing, entities, UI, input, audio, assets, gameplay, each one owner. |
+| `obsidian/tests` | Unit tests. Each test binary covers one module and runs under sanitizers in CI. |
+| `obsidian/CMakeLists.txt` | The only build entry point for C++ code. |
 
-## Behavior and architecture
+Layering: `bridge` and pure policy code depend on nothing platform-specific. Vulkan code depends on
+`render` only. Gameplay and UI must not include Vulkan headers. Dependencies flow downward; a
+lower module never includes a higher one.
 
-- Choose algorithms, CPU/GPU work, data layout and caching for the best measured performance; parity constrains observable behavior, not implementation. Attribute every hitch our code causes, including during joins and chunk loading. Hardware captures check the live-testing guide's frame, streaming and join budgets; CI checks deterministic work.
-- Render server-restylable in-game screens with JSON-UI and client-owned out-of-game screens with OreUI. The built-in Java-look HUD pack sits below server packs. Accepted deviations: Java capes, Java nametag rendering, the open font, default Bedrock 1.12 combat visuals, and Java 1.7 player animations as a Video option (default: Bedrock). Shipped art is original; game assets load at runtime from each install's fetched pack.
-- Follow `tools/architecture/policy.toml` for crate boundaries, owned types and dependencies, and register new crates and edges there. Keep domain crates Bevy-free and logic in the lowest crate that owns its data. Refactors preserve behavior and tests, without temporary facades or re-export shims. Split production files by cohesive owner before the 1,000-line limit.
-- Keep each shared value, list, mapping or table in one constant, manifest or generated file that consumers and tests read, including versions, hosts, carrier names, sizes and `launcher::PRODUCT_NAME`. Never hand-maintain one, or a copy, that can go stale silently: derive it, or make a missed update fail CI through a compile-time assertion, test or architecture-gate rule.
-- Use Rust for client behavior, updaters, packaging and shared product policy. Go may own integrations with Go libraries (Gophertunnel, go-raknet, go-xsapi, Dragonfly), their process-local support, and small standalone tools or test helpers where that is cheaper. Shared policy gets one implementation, or one schema with generated bindings and cross-language conformance tests; never add IPC only to satisfy a language choice.
-- Reject malformed framing. Skip, count and log odd but well-formed server data without disconnecting. Match Bedrock's lenient chunk decoding, and tolerate unknown data the client does not use.
-- Never impose stricter observable limits than version-matched Bedrock. Check admission, truncation, recursion, work and timeout limits against identified native behavior; unverified limits are incomplete parity work. Where an implementation budget would discard valid content, use deferred work, streaming or recoverable caches.
-- Everything a server can observe follows vanilla timing exactly: picks, hit and interaction positions, and every sent position use vanilla's tick order and remote-actor interpolation steps, even where rendering smooths further, because anticheats read earlier state as a hitbox or reach cheat. Pin each such value with a regression test. Client-only presentation may differ.
-- Require valid, hash-checked atmosphere, entity, HUD and JSON-UI carriers at startup; fail from `main` with the path and `make assets` rebuild command. Missing world or font carriers may use their diagnostic textures or font; optional carriers degrade gracefully.
+## C++ standards
 
-### Mod API
+- C++20, compiled with `-Wall -Wextra -Wpedantic`; warnings are errors in CI once the toolchain
+  matrix exists.
+- RAII for every resource. Handles are typed (`enum class` or distinct wrapper types), never raw
+  integers passed across module boundaries.
+- Raw pointers are non-owning observers only. Ownership is `std::unique_ptr`, `std::vector` or a
+  value type.
+- No global mutable state. Time is passed in by the caller; only the edge code reads the clock.
+- No exceptions cross the Vulkan or C ABI boundary. Inside the module, use exceptions only for
+  protocol and programmer errors, and document each throw.
+- No allocations in per-frame hot paths: reuse buffers, reserve capacity, and avoid virtual calls
+  in per-vertex or per-block loops.
 
-- The host exposes only generic capabilities: raw observations (player state, item facts), input, drawing primitives, settings storage and narrowly scoped requests, each gated by a grant in `ModGrants`. Finished features (HUD modules, row formatting, layout editors, previews, click policies) belong in first-party mods, never in the host, WIT or guest payload schemas. Add a capability only when a first-party feature needs it, exposing only the data it requires.
-- Shape capabilities for every mod: extend the general list, enum, rule or read, and let the mod choose the actors, elements or items. Functions named after one feature, single-owner policy slots, settings records mirroring one module's options and narrow duplicates of a broader read are feature policy: move any in the host to the first-party mod, then remove the host side.
-- Mods own their appearance. The host provides drawing primitives (JSON-UI, vector paths, meshes, materials, package assets), native text editing and hit-testing, but no finished widgets, icons, artwork, palettes or preset styles. On mod surfaces, any visual parameter or timing the host would hard-code (interaction states, sizes, minimums, easing) is a bounded mod-supplied property defaulting to today's value. Extensions vanilla JSON-UI lacks work only on mod surfaces, so server and resource packs keep vanilla behavior.
-- Expose input as raw physical state and the player's own bindings, never as resolved actions such as `attack-held` or `jump-held`; mods resolve those. The host may gate requests, such as an attack pulse requiring the physical attack control, without reporting the resolved state.
-- Grants are few and broad, each covering an area of authority, such as local player observation (`player_state`), camera control, input, audio or world observation. Gate a new capability on its area's grant; add one only for a genuinely new kind of authority, never for one function, feature or cheat. Document explicit mod-requested local overrides and their bounds separately.
-- Mods decide host events through optional `handle-<event>` exports, never imports renewed every frame. A handler receives and returns a context record of the event's facts and changeable values, plus `cancelled` when cancellable; the host validates and applies only the changeable values. Handlers run in load order on the previous one's changes; cancellation is sticky. They cannot call host imports and get bounded per-call fuel within a shared allowance. Traps and invalid values quarantine the component and keep the context it received. Give each handler its own composable world. Continuous presentation (view tilt, time override) and one-shot requests (pulses) stay imports.
+## Rendering rules (mobile first)
 
-## Tests and documentation
+- Vulkan 1.1 is the baseline. Use timeline semaphores and synchronization2 only when the device
+  reports them; keep a fallback path.
+- Assume tile-based GPUs (Adreno, Mali, Apple). Prefer render passes with `loadOp`/`storeOp` set
+  to `DONT_CARE` when the contents are not needed, transient attachments for depth and
+  intermediates, and few render-pass breaks per frame.
+- Keep draw calls batched by material. Terrain uses texture arrays or an atlas, never per-block
+  descriptor changes.
+- Bound the number of frames in flight, and never map GPU memory the GPU may still read.
+- Thermal behavior is a requirement: cap workload by measured frame time, not by a fixed quality
+  guess, and report throttling rather than hiding it.
+- Visual output must match the reference client at equivalent settings. A rendering shortcut that
+  changes the look needs an explicit, documented setting.
 
-Before marking new or changed Bedrock behavior complete, run the same scenario on the version-matched retail client and Cinnabar. Compare deterministic packet bodies byte for byte, and packet order and timing separately. Report the evidence in the PR; mark missing or inconclusive comparisons unverified there and in `plan.md`.
+## Preservation rules
 
-Reproduce bugs, with their regression test, in the smallest owning crate. Assert behavior, not source text, schedule names, wall-clock timing or exact layout trees. Domain code takes `now` from its caller; only edge code reads the clock. Tests never sleep: wait with `test_time::eventually` (Rust) or `testwait`/`testing/synctest` (Go). Tests missing local carriers or fixtures skip with a named missing-fixture message, never `#[ignore]`.
+- UI: the existing JSON-UI and OreUI contracts and the Rust screen layouts are the reference. Do not
+  redesign screens. Screenshot comparisons against the reference are required before a screen is
+  marked ported.
+- Gameplay: movement, physics, block interaction, inventory and timing follow the Rust implementation
+  exactly where a server can observe them. Pin each such value with a test.
+- Protocol: frame limits and framing match `crates/bridge/src/framed.rs`. Never impose stricter
+  limits than the reference, and reject malformed framing while skipping odd but well-formed data.
 
-Write short, clear docs and comments. Give helpers doc comments that explain their contract. No comment repeats a signature or carries process notes such as PR numbers or phase names. Keep `plan.md` and the completion ledger (`docs/evidence/gates.toml`) consistent with the implementation, separating implemented behavior, confirmed gaps and missing acceptance evidence. Update the existing section, never append a PR diary; details live with the code or reference docs. The architecture gate caps this file, `plan.md` and the ledger: shorten text, never raise a cap. Change history comes from PR titles and the release notes linked in `CHANGELOG.md`.
+## Tests and verification
 
-## Branches and verification
+- Build and test with CMake: `cmake -S obsidian -B build/obsidian -G Ninja` then
+  `cmake --build build/obsidian` and `ctest --test-dir build/obsidian --output-on-failure`.
+- Sanitizer runs (`-fsanitize=address,undefined`) are required for any change to memory-owning code.
+- Tests never sleep. Wait on a condition with a bounded timeout passed in by the test.
+- Tests that need a Vulkan driver or an installed asset carrier skip with a named missing-fixture
+  message; they are not disabled.
+- Parity tests compare Obsidian with the Rust client on the same scenario: deterministic packet
+  bodies byte for byte, and timing separately.
 
-`main` is the default and release branch; PRs normally target it.
+## Documentation
 
-- **Before a PR:** run `cargo check --tests -p <touched-crate>`, not full-workspace checks, clippy, nextest or `verify-affected`. Many agents working in parallel compile and test nothing, locally or on shared build hosts: they run only formatters and let GitHub CI verify the PR. Extra checks wait for idle build capacity. Docs, comment and formatting changes need only the text, publication and formatting checks.
-- **Delegated work:** watch every task with a completion notification and act on each result as it lands (review, fix, or merge when authorized), without idling or waiting to be asked.
-- **Review:** every change reaches `main` through a PR whose final head passed review under the [delivery rules](#delivery-rules). Only trivial docs, comment or formatting changes may skip review or be pushed directly. Any other direct push needs the owner's authorization and, for executable code or build configuration, one prior `cargo run -p devtool --locked -- verify-affected --base origin/main`.
-- **Merge:** needs that review, the gate below and the owner's explicit authorization, given directly or in the task brief; without it, leave the PR open and report its state. A hold in the PR description or comments, such as "merge only when X", overrides a passed review and gate until its condition is met.
-- **Gate:** the reviewed head merged with current `origin/main` passes workspace clippy over all targets (`-D warnings`) and the architecture check. This is the mandatory check the delivery rules require here; tests run on `main` and don't gate merges, so don't wait for full CI. Confirm `main` still matches the tested base immediately before merging; if not, verify a new candidate. Reuse successful results only for identical integration trees, commands, toolchains and relevant inputs. Investigate failures before retrying; repeat checks only after relevant inputs change or an incomplete run.
-- **Parallel landings:** use no shared landing lock or reservation. Don't refresh a mergeable PR branch solely because it is behind `main`.
-- **Late commits:** a commit pushed after the last review the delivery rules allow hands the PR back to the owner, unless `converge-pr` made and checked it. A merge of `main` doesn't count if `git show --remerge-diff --format= <merge>` prints nothing, no file changed on both sides, and it updates no dependencies.
-- **Red `main`:** the top priority; fix it forward within the hour, before more work lands.
-- **CodeRabbit:** an advisory bot; never start a review round for it. Before merging, fix every valid comment it has posted, including those only in review bodies, and record why others are rejected.
-- **Titles and labels:** PR titles become the changelog: imperative, no `type:` prefix or issue numbers. Apply exactly one label: `new`, `fix`, `performance` or `internal`. Keep branch commits descriptive. Report pushed, committed, tested but uncommitted, and in-progress work accurately.
-- **Squash and credit:** merge by squash with the final title and body, a blank line, then one `Co-authored-by: Name <email>` trailer per human contributor: the PR author, every commit's author (including maintainers' agent-assisted commits on others' PRs) and existing trailers. Deduplicate aliases and use each person's public commit email or GitHub noreply address. Never credit Codex or Claude, in branch commits or the squash. Check the trailers against that list before submitting, with an explicit message if the merge tool would omit or duplicate them, then read back the squash commit and report missing or duplicate credit.
+- Keep `obsidian/README.md` accurate: list what is implemented, tested, unverified and missing.
+- Give helpers doc comments that state their contract. Do not write comments that repeat a signature
+  or that carry process notes.
+- The Rust docs under `docs/` and `plan.md` describe the reference client. Update them only when
+  Rust behavior changes.
 
-## Worktrees, captures, and payloads
+## Branches and delivery
 
-Use one worktree per concurrent change; each has its own Cargo `build-dir` (`.cargo/config.toml`) and `target`, removed after integration. Use your setup's build limiter, never holding one build lock while waiting for another; without one, fit build parallelism to available CPU and memory. Stop only processes you started, by PID, never by pattern.
-
-Every PR that changes visible output attaches before/after screenshots with `gh pr create --attach` (or `gh pr edit --attach`) and a short "How to see it" note: where in the game, and which setting or action. Render isolated UI states offline with `cargo run -p ui-snapshot -- --state <name> --out <png>`, which agents may build even when they otherwise build nothing; use a headless client MCP session for in-world changes. Never skip captures or carrier-backed tests for missing `.local/` carriers: run `make assets`, whose Minecraft EULA prompt agents may accept.
-
-Keep real account details and server addresses out of captures. Never commit game assets, BDS binaries, credentials, recordings, traces or `.local/` carriers. Delete raw captures and traces once the PR is open.
-
-Gophertunnel comes from `HashimTheArab/gophertunnel:lunar`: pin a commit there, land changes through PRs into `lunar`, and never push to it unless explicitly asked. wgpu patches live on `cinnabar-mc/wgpu`'s `cinnabar-v<major>` branch: merge fixes there before `Cargo.toml` pins them; CI rejects other pins.
-
-## Cosmetic asset ownership
-
-The private `cinnabar-mc/cinnabar-cosmetics` repository owns cosmetic and emote projects, exports, production catalog assets and their checks. Keep new geometry, texture, animation and embedded preview assets out of public repositories, and never copy catalog items into the client for tests. The API owns delivery and database entitlements; account ownership belongs in its database, not code or catalog allowlists. The client owns download, validation, caching, rendering and small stable regression fixtures. Validate the full private catalog with the external-catalog check in `crates/render-model/src/hats/README.md`.
-
-## Delivery rules
-
-A risky change here touches network protocol or server-observable timing, authentication, the mod API or its grants, persisted or carrier formats, the updater, threading or GPU resource lifetimes, or a fork's exported API. The rules above on tests, review and merging apply where they say more.
-
-- The `gate` passed to `converge-pr` is `cargo check --tests -p <touched-crate>` for Rust and `go vet ./...` in the touched module for Go (with `GOWORK=off` if `go.work` leaves it out), through your build limiter or remote host. Parallel agents that build nothing, and changes to neither language, pass `git diff --check origin/main...HEAD`. The workspace gate runs once, at merge.
-- Leave out the "Built by" line, overriding the block's last rule.
-- Contributors need no plugin; a maintainer runs the review on their PR.
-
-The block is synced daily from [agent-workflows](https://github.com/HashimTheArab/agent-workflows) by `.github/workflows/agents-block-sync.yml`, which merges its own PR without a review and replaces an unmerged one. Edit the rules there, not here; disable the workflow to hold an update.
+- Work on the branch named in the session note. Do not create or push other branches.
+- Commit with descriptive messages. Push with `git push origin <branch>`. Open PRs against `dev`.
+- Use the `gh` CLI for pull requests and checks. Never merge without explicit owner authorization.
+- Before a PR that changes C++ code: run the CMake build and `ctest` from a clean build directory.
+- The synced delivery block below is managed by an external workflow and must stay byte-identical.
 
 <!-- agents-block:start -->
 <!-- source: agent-workflows 9479643 sha256:0ab9565a21fa6b0f1263aa45c529cb48c3d6c701c68f57295c91ee530924cbaf -->

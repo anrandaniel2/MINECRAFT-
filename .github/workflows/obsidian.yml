@@ -1,0 +1,49 @@
+name: Obsidian
+
+# Builds and tests the C++ client under obsidian/. Runs only when that tree or this workflow
+# changes; the Rust and Go CI in ci.yml does not depend on it.
+on:
+  pull_request:
+    paths:
+      - "obsidian/**"
+      - ".github/workflows/obsidian.yml"
+  push:
+    branches: [dev]
+    paths:
+      - "obsidian/**"
+      - ".github/workflows/obsidian.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: obsidian-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Build and test (Linux, sanitizers)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+
+      # mesa-vulkan-drivers provides lavapipe, a software Vulkan driver, so the device probe
+      # enumerates a real physical device on the runner.
+      - name: Install Vulkan loader, headers and software driver
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build libvulkan-dev mesa-vulkan-drivers
+
+      - name: Configure
+        run: cmake -S obsidian -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Test
+        env:
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+          ASAN_OPTIONS: detect_leaks=1
+        run: ctest --test-dir build --output-on-failure
