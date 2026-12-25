@@ -47,7 +47,19 @@ impl From<WorldPointLight> for PointLightUniform {
         ]
         .map(|source| source_uniform(source, light.enabled));
         Self {
-            enabled: [if light.enabled { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
+            // enabled.y: any source survived source_uniform's active test
+            // (inactive sources report zero strength), letting shaders skip
+            // the point-light loop when the feature has no live sources.
+            enabled: [
+                if light.enabled { 1.0 } else { 0.0 },
+                if sources.iter().any(|(_, strength)| *strength > 0.0) {
+                    1.0
+                } else {
+                    0.0
+                },
+                0.0,
+                0.0,
+            ],
             color: [
                 finite_channel(light.color[0]),
                 finite_channel(light.color[1]),
@@ -461,7 +473,8 @@ mod fullbright_tests {
                 WorldPointLightSource::default(),
             ],
         });
-        assert_eq!(uniform.enabled, [1.0, 0.0, 0.0, 0.0]);
+        // One additional source is active (asserted below), so the any-active flag is set.
+        assert_eq!(uniform.enabled, [1.0, 1.0, 0.0, 0.0]);
         assert_eq!(uniform.color, [1.0, 0.0, 0.25, 0.0]);
         assert_eq!(
             uniform.sources,
@@ -479,7 +492,7 @@ mod fullbright_tests {
         assert_eq!(uniform.strengths[0], [0.0, 1.0, 0.0, 0.0]);
 
         let active = PointLightUniform::from(WorldPointLight::default());
-        assert_eq!(active.enabled[0], 0.0);
+        assert_eq!(active.enabled, [0.0, 0.0, 0.0, 0.0]);
         assert_eq!(active.sources, [[0.0; 4]; 8]);
 
         let remote_only = PointLightUniform::from(WorldPointLight {

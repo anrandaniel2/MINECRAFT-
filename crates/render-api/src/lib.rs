@@ -83,6 +83,11 @@ pub const STARTUP_BENCHMARK_ENV: &str = "CINNABAR_STARTUP_BENCHMARK";
 /// Forces CPU terrain culling for A/B measurement when set to anything but `0`.
 pub const CPU_CULLING_ENV: &str = "CINNABAR_CPU_CULLING";
 
+/// Retries GPU terrain culling on vendors excluded for driver compute faults
+/// (ARM Mali, PowerVR) when set to anything but `0`, for on-device A/B
+/// measurement. Never overrides `CPU_CULLING_ENV` or the storage-buffer budget.
+pub const GPU_CULLING_ENV: &str = "CINNABAR_GPU_CULLING";
+
 /// Startup log text before `dxc` or `fxc`, the compiler of a DX12 device about to be created.
 pub const DX12_COMPILER_LOG: &str = "Renderer DX12 device shader compiler:";
 

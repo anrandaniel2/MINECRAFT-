@@ -145,11 +145,20 @@ pub(in crate::chunk) fn install(app: &mut App) {
     };
     let info = adapter.get_info();
     let unstable = gpu_cull_unstable(info.vendor);
-    let forced_cpu = cpu_culling_required(
-        info.vendor,
-        std::env::var_os(render_api::CPU_CULLING_ENV).is_some_and(|value| value != "0"),
-        &device.limits(),
-    );
+    let cpu_env_forced = std::env::var_os(render_api::CPU_CULLING_ENV)
+        .is_some_and(|value| value != "0");
+    let mut forced_cpu = cpu_culling_required(info.vendor, cpu_env_forced, &device.limits());
+    // On-device A/B escape hatch for vendors excluded over driver compute
+    // faults: retrying GPU culling there needs the explicit opt-in, and the
+    // storage budget and the CPU override still win over it.
+    if !cpu_env_forced
+        && unstable
+        && std::env::var_os(render_api::GPU_CULLING_ENV).is_some_and(|value| value != "0")
+        && device.limits().max_storage_buffers_per_shader_stage
+            >= required_vertex_storage_buffers()
+    {
+        forced_cpu = false;
+    }
     let draw_mode = select_chunk_draw_mode(
         adapter.get_downlevel_capabilities().flags,
         device.features(),

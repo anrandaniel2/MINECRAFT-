@@ -847,6 +847,17 @@ fn fragment_solid(in: VertexOutput) -> @location(0) vec4<f32> {
     let uv_dx = dpdx(in.uv);
     @if(!OPAQUE_OVERDRAW)
     let uv_dy = dpdy(in.uv);
+    // Fully fogged fragments never reach the texel: where the output alpha is
+    // 1.0 regardless of the sample, skip the fetch as well as the shading.
+    @if(!OPAQUE_OVERDRAW && ENHANCED)
+    if (distance_fog_amount(in.world_position) >= 1.0) {
+        return vec4(atmosphere.fog_color_start.rgb, 1.0);
+    }
+    @if(!OPAQUE_OVERDRAW && !ENHANCED)
+    if (distance_fog_amount(in.world_position) >= 1.0
+        && (material_uses_overlay_mask(in.material_flags) || material_uses_native_leaf_colour(in.material_flags))) {
+        return vec4(tint_to_linear(vec4(atmosphere.fog_gamma.rgb, 1.0)).rgb, 1.0);
+    }
     @if(!OPAQUE_OVERDRAW)
     return shade_cube(in, sample_cube_texture(in, uv_dx, uv_dy), uv_dx, uv_dy);
 }
@@ -894,6 +905,13 @@ fn shade_cube(in: VertexOutput, sampled: vec4<f32>, uv_dx: vec2<f32>, uv_dy: vec
         quad_shape_normal(in.quad_shape),
         round(in.world_position - in.local_position),
     );
+    // Fully fogged fragments (the horizon band looking straight ahead) shade
+    // to the fog colour whatever the texel, tint, masks and lightmap say, so
+    // skip that work; the mix endpoint is the fog colour exactly.
+    @if(ENHANCED)
+    if (distance_fog_amount(in.world_position) >= 1.0) {
+        return vec4(atmosphere.fog_color_start.rgb, colour.a);
+    }
     @if(ENHANCED)
     let shaded = shade_surface(
         colour.rgb,
@@ -908,6 +926,17 @@ fn shade_cube(in: VertexOutput, sampled: vec4<f32>, uv_dx: vec2<f32>, uv_dy: vec
     @if(ENHANCED)
     return vec4(apply_distance_fog(shaded, in.world_position), colour.a);
     @if(!ENHANCED)
+    let fog_amount = distance_fog_amount(in.world_position);
+    @if(!ENHANCED)
+    if (fog_amount >= 1.0) {
+        let alpha = select(
+            sampled.a,
+            1.0,
+            material_uses_overlay_mask(in.material_flags) || material_uses_native_leaf_colour(in.material_flags),
+        );
+        return vec4(tint_to_linear(vec4(atmosphere.fog_gamma.rgb, 1.0)).rgb, alpha);
+    }
+    @if(!ENHANCED)
     let tint_gamma = ordinary_cube_tint_gamma(in);
     @if(!ENHANCED)
     let masks = cube_masks(in, uv_dx, uv_dy);
@@ -919,7 +948,7 @@ fn shade_cube(in: VertexOutput, sampled: vec4<f32>, uv_dx: vec2<f32>, uv_dy: vec
         in.native_ao_face,
         point_lit_terrain_light_colour(in.native_light_levels, in.world_position),
         atmosphere.fog_gamma.rgb,
-        distance_fog_amount(in.world_position),
+        fog_amount,
         masks,
     );
     @if(!ENHANCED)
