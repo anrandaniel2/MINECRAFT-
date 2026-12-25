@@ -98,6 +98,13 @@ build_obsidian_client() {
         report_build_failure "$log" "$status"
         return "$status"
     fi
+    # The release build carries no debug info, but strip still drops the static symbol table; the
+    # dynamic symbols the system and the JNI bridge need survive.
+    local strip="$toolchain/bin/llvm-strip"
+    [[ -x "$strip" ]] || strip=$(command -v llvm-strip || true)
+    if [[ -n "$strip" ]]; then
+        "$strip" --strip-unneeded "$build/libobsidian.so"
+    fi
     install -m 0755 "$build/libobsidian.so" "$target/libobsidian.so"
 }
 

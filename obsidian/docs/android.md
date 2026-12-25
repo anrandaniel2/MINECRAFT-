@@ -6,9 +6,15 @@ pipeline is the repository's own: `.github/workflows/android.yml` runs
 `packaging/android/runtime.json`, renders the Java shell, and signs the result with a throwaway key.
 
 ```
-gh workflow run android.yml --ref <branch>      # or push to packaging/android/** / obsidian/**
-gh run download <run-id> -n cinnabar-android-arm64
+# The Android workflow runs on a PR that touches obsidian/** or packaging/android/**
+gh run list --workflow=android.yml
+gh run download <run-id> -n cinnabar-android-arm64     # cinnabar-<version>-arm64-v8a.apk
 ```
+
+A second workflow, `Obsidian Android client`, builds only the native library
+(`bash packaging/android/build-apk.sh --client-only`, about a minute on a cold runner) so a compile
+error in `obsidian/` does not wait behind the Rust asset tools; a failure reprints its compiler
+errors as GitHub annotations.
 
 `CINNABAR_ANDROID_CLIENT` picks the client that becomes the APK's native library: `obsidian` (default)
 or `rust` (the reference crate, kept as a fallback while parity work continues).

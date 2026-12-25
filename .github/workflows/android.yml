@@ -63,6 +63,18 @@ jobs:
           sudo apt-get install -y --no-install-recommends librsvg2-bin cmake ninja-build gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
       - name: Build the APK
         run: bash packaging/android/build-apk.sh
+      - name: Report the APK contents
+        run: |
+          apk="$(ls target/android/*-arm64-v8a.apk | head -n 1)"
+          echo "::notice title=$(basename "$apk")::$(stat -c %s "$apk") bytes"
+          python3 - "$apk" <<'PY'
+          import sys, zipfile
+
+          archive = zipfile.ZipFile(sys.argv[1])
+          for entry in sorted(archive.infolist(), key=lambda i: -i.file_size):
+              if entry.filename.startswith(("lib/", "classes.dex")):
+                  print(f"::notice title={entry.filename}::{entry.file_size} bytes")
+          PY
       - uses: actions/upload-artifact@v7
         with:
           name: cinnabar-android-arm64
