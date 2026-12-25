@@ -23,6 +23,18 @@ pin() {
     python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$here/runtime.json" "$1"
 }
 
+# --client-only builds just the native client library, which is what the fast build check in
+# .github/workflows/obsidian-android.yml runs; it needs the SDK, the NDK and CMake, nothing else.
+client_only=false
+case "${1:-}" in
+    --client-only) client_only=true ;;
+    '') ;;
+    *)
+        echo "usage: $(basename "$0") [--client-only]" >&2
+        exit 2
+        ;;
+esac
+
 abi=arm64-v8a
 triple=aarch64-linux-android
 profile="${CINNABAR_ANDROID_PROFILE:-release}"
@@ -43,6 +55,59 @@ version_code=$((major * 1000000 + minor * 1000 + patch))
 [[ -n "$product" ]] || { echo 'cannot read the launcher product name' >&2; exit 1; }
 
 out="$repo_root/target/android"
+
+# Prints a failing build's compiler errors as GitHub annotations: CI logs are not always readable
+# from where a failure is investigated, annotations are.
+report_build_failure() {
+    local log="$1" status="$2" line count=0
+    [[ -f "$log" ]] || return 0
+    while IFS= read -r line; do
+        echo "::error title=client build::$line"
+        count=$((count + 1))
+        (( count < 10 )) || break
+    done < <(grep -E "(^| )error:|CMake Error|undefined reference|cannot find" "$log" | head -n 10)
+    return 0
+}
+
+# build_obsidian_client <libs dir>: cross-compiles obsidian/ with the pinned NDK.
+build_obsidian_client() {
+    local target="$1" cmake build log status
+    cmake="${CMAKE:-cmake}"
+    build="$out/obsidian"
+    log="$out/obsidian-build.log"
+    rm -rf "$build"
+    mkdir -p "$target"
+    set +e
+    {
+        "$cmake" -S "$repo_root/obsidian" -B "$build" \
+            -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI="$abi" \
+            -DANDROID_PLATFORM="android-$min_sdk" \
+            -DANDROID_STL=c++_shared \
+            -DOBSIDIAN_ANDROID_APP_ID="$(pin application_id)" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DOBSIDIAN_BUILD_TESTS=OFF \
+            -DOBSIDIAN_BUILD_TOOLS=OFF \
+            -DOBSIDIAN_WERROR="${CINNABAR_ANDROID_WERROR:-ON}" &&
+            "$cmake" --build "$build" --target obsidian --parallel
+    } >"$log" 2>&1
+    status=$?
+    set -e
+    if (( status != 0 )); then
+        tail -n 40 "$log" >&2
+        report_build_failure "$log" "$status"
+        return "$status"
+    fi
+    install -m 0755 "$build/libobsidian.so" "$target/libobsidian.so"
+}
+
+if [[ "$client_only" == true ]]; then
+    client_dirs="$repo_root/target/android/client-check/lib/$abi"
+    rm -rf "$repo_root/target/android/client-check"
+    build_obsidian_client "$client_dirs"
+    echo "$client_dirs/libobsidian.so"
+    exit 0
+fi
 stage="$out/stage"
 libs="$stage/lib/$abi"
 rm -rf "$stage" "$out/classes" "$out/dex"
@@ -73,21 +138,7 @@ else
     # The C++ client: obsidian/ cross-compiled by its own CMake build, which is the same build the
     # desktop and CI use. Shaders are compiled in, so the APK needs no shader directory.
     client_library=obsidian
-    cmake="${CMAKE:-cmake}"
-    obsidian_build="$out/obsidian"
-    rm -rf "$obsidian_build"
-    "$cmake" -S "$repo_root/obsidian" -B "$obsidian_build" \
-        -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
-        -DANDROID_ABI="$abi" \
-        -DANDROID_PLATFORM="android-$min_sdk" \
-        -DANDROID_STL=c++_shared \
-        -DOBSIDIAN_ANDROID_APP_ID="$(pin application_id)" \
-        -DCMAKE_BUILD_TYPE=Release \
-        -DOBSIDIAN_BUILD_TESTS=OFF \
-        -DOBSIDIAN_BUILD_TOOLS=OFF \
-        -DOBSIDIAN_WERROR=ON
-    "$cmake" --build "$obsidian_build" --target obsidian --parallel
-    install -m 0755 "$obsidian_build/libobsidian.so" "$libs/libobsidian.so"
+    build_obsidian_client "$libs"
 fi
 install -m 0755 "$rust_out/assetc" "$libs/$(pin compiler_library)"
 install -m 0755 "$rust_out/$worker" "$libs/$(pin shaderpack_worker_library)"

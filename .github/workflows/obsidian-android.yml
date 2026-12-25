@@ -1,0 +1,51 @@
+name: Obsidian Android client
+
+# Builds just the native client library for arm64 with the pinned NDK, so a compile error in
+# obsidian/ surfaces in minutes instead of waiting behind the whole APK job. The APK itself is built
+# by the Android workflow, which runs this same script without `--client-only`.
+on:
+  pull_request:
+    paths:
+      - obsidian/**
+      - packaging/android/**
+      - .github/workflows/obsidian-android.yml
+  workflow_dispatch:
+
+concurrency:
+  group: obsidian-android-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  client:
+    name: Cross-compile libobsidian.so
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      # Warnings stay errors here: this job exists to catch what the desktop gcc build cannot.
+      CINNABAR_ANDROID_WERROR: "ON"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install the pinned NDK
+        run: |
+          pin() { python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' packaging/android/runtime.json "$1"; }
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$(pin ndk)" >/dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$(pin ndk)" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/$(pin ndk)" >> "$GITHUB_ENV"
+      - name: Install CMake
+        run: |
+          if ! command -v cmake >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends cmake ninja-build
+          fi
+          cmake --version
+      - name: Build the client library
+        run: bash packaging/android/build-apk.sh --client-only
+      - name: Report the library
+        run: |
+          ls -l target/android/client-check/lib/arm64-v8a/libobsidian.so
+          echo "::notice title=libobsidian.so::$(stat -c %s target/android/client-check/lib/arm64-v8a/libobsidian.so) bytes"
