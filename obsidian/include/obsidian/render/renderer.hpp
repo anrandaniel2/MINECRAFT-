@@ -91,7 +91,8 @@ private:
 
     gpu::Device& device_;
     const assets::AssetManager& assets_;
-    const world::BlockRegistry& registry_;
+    // Injected with the terrain renderer so the block registry outlives it.
+    [[maybe_unused]] const world::BlockRegistry& registry_;
     gpu::ShaderLibrary shaders_;
     PipelineLibrary pipelines_;
     TerrainRenderer terrain_;

@@ -6,9 +6,6 @@
 namespace obsidian::ui {
 namespace {
 
-constexpr float kDesignWidth = 854.0f;
-constexpr float kDesignHeight = 480.0f;
-
 render::Rect2 centred(float width, float height, float top, const ScreenOptions& options) {
     return render::Rect2{(options.width - width) * 0.5f, top, width, height};
 }

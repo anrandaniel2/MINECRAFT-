@@ -172,7 +172,7 @@ base::Status ControlClient::launch_core(const std::string& core_binary,
 #if defined(__ANDROID__)
     (void)core_binary;
     (void)socket_directory;
-    return base::Status{base::ErrorCode::NotSupported,
+    return base::Status{base::ErrorCode::Unsupported,
                         "Android builds run the core as a bundled library, not a child process"};
 #else
     if (!platform::file_exists(core_binary)) {

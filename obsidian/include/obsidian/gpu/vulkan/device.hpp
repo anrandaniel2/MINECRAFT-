@@ -99,7 +99,8 @@ private:
 
     friend class Encoder;
 
-    const ShaderLibrary& shaders_;
+    // Held so the device outlives the library it was built with; pipelines read it themselves.
+    [[maybe_unused]] const ShaderLibrary& shaders_;
     Context context_;
     DeviceCaps caps_;
     DeviceStatistics stats_;

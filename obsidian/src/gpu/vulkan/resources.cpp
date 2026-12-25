@@ -10,8 +10,6 @@ namespace {
 
 constexpr VkDeviceSize kBlockSizeSmall = 8ull * 1024ull * 1024ull;
 constexpr VkDeviceSize kBlockSizeLarge = 64ull * 1024ull * 1024ull;
-// Vulkan requires non-coherent ranges to be aligned to this value when flushing.
-constexpr VkDeviceSize kNonCoherentAtomSize = 64;
 
 VkDeviceSize align_up(VkDeviceSize value, VkDeviceSize alignment) {
     if (alignment <= 1) {

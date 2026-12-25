@@ -16,11 +16,14 @@ namespace obsidian::platform {
 namespace fs = std::filesystem;
 namespace {
 
+#if !defined(__ANDROID__)
 std::string environment(std::string_view name) {
     const char* value = std::getenv(std::string(name).c_str());
     return value == nullptr ? std::string() : std::string(value);
 }
 
+// Only the desktop path layout reads the environment; Android gets its directories from the
+// activity that started the engine.
 std::string home_directory() {
     std::string home = environment("HOME");
     if (home.empty()) {
@@ -28,6 +31,7 @@ std::string home_directory() {
     }
     return home;
 }
+#endif
 
 }  // namespace
 

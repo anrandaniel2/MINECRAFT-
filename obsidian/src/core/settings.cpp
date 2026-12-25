@@ -7,7 +7,7 @@ namespace obsidian::core {
 
 base::JsonValue Settings::to_json() const {
     base::JsonValue root = base::JsonValue::object();
-    root["field_of_view"] = base::JsonValue(field_of_view);
+    root["field_of_view"] = base::JsonValue(static_cast<double>(field_of_view));
     root["render_distance_chunks"] = base::JsonValue(render_distance_chunks);
     root["vsync"] = base::JsonValue(vsync);
     root["smooth_lighting"] = base::JsonValue(smooth_lighting);
@@ -17,13 +17,13 @@ base::JsonValue Settings::to_json() const {
     root["touch_controls"] = base::JsonValue(touch_controls);
     root["vibration"] = base::JsonValue(vibration);
     root["invert_touch_y"] = base::JsonValue(invert_touch_y);
-    root["touch_sensitivity"] = base::JsonValue(touch_sensitivity);
-    root["ui_scale"] = base::JsonValue(ui_scale);
+    root["touch_sensitivity"] = base::JsonValue(static_cast<double>(touch_sensitivity));
+    root["ui_scale"] = base::JsonValue(static_cast<double>(ui_scale));
     root["resource_pack_path"] = base::JsonValue(resource_pack_path);
     root["last_server"] = base::JsonValue(last_server);
     root["display_name"] = base::JsonValue(display_name);
-    root["music_volume"] = base::JsonValue(music_volume);
-    root["sound_volume"] = base::JsonValue(sound_volume);
+    root["music_volume"] = base::JsonValue(static_cast<double>(music_volume));
+    root["sound_volume"] = base::JsonValue(static_cast<double>(sound_volume));
     root["backend"] = base::JsonValue(backend);
     root["benchmark_mode"] = base::JsonValue(benchmark_mode);
     root["benchmark_frames"] = base::JsonValue(benchmark_frames);

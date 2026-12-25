@@ -81,7 +81,8 @@ private:
     void destroy(ColumnMesh& mesh);
 
     gpu::Device& device_;
-    const world::BlockRegistry& registry_;
+    // Injected into the mesher; held here so the dependency is visible at this seam.
+    [[maybe_unused]] const world::BlockRegistry& registry_;
     std::unordered_map<std::uint64_t, ColumnMesh> meshes_;
     std::vector<std::uint64_t> dirty_;
     std::vector<DrawItem> opaque_items_;

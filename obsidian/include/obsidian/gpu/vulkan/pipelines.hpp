@@ -75,7 +75,8 @@ private:
     [[nodiscard]] base::Result<VkPipeline> build(const PipelineDesc& desc, VkRenderPass render_pass);
 
     Context& context_;
-    ResourceManager& resources_;
+    // The allocator behind the pipeline layouts; kept for the same reason as the shader library.
+    [[maybe_unused]] ResourceManager& resources_;
     const ShaderLibrary& shaders_;
     VkDescriptorSetLayout frame_set_layout_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout texture_set_layout_ = VK_NULL_HANDLE;

@@ -123,8 +123,10 @@ private:
     bool debug_overlay_ = false;
     bool joined_ = false;
     std::string chat_draft_;
+#if defined(__ANDROID__)
     // True once the Android shell has been told the first frame was presented.
     bool ready_reported_ = false;
+#endif
     // Surface size the device currently renders at; Android changes it on rotation and resize.
     gpu::Extent2D surface_extent_{};
 };

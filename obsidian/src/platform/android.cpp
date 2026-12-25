@@ -54,11 +54,9 @@ void queue_resize(std::uint32_t width, std::uint32_t height) {
 
 #if defined(__ANDROID__)
 
-struct EngineState {
-    ANativeActivity* activity = nullptr;
-};
-
-EngineState g_engine;
+// The activity's input queue: ANativeActivity does not carry it, the framework reports it to
+// onInputQueueCreated and the frame loop drains it.
+std::atomic<AInputQueue*> g_input_queue{nullptr};
 
 InputEventType motion_type(int32_t masked_action, bool& valid) {
     valid = true;
@@ -152,12 +150,14 @@ void on_resume(ANativeActivity* activity) {
 }
 
 void on_input_queue_created(ANativeActivity* activity, AInputQueue* queue) {
-    activity->inputQueue = queue;
+    (void)activity;
+    g_input_queue.store(queue, std::memory_order_release);
 }
 
 void on_input_queue_destroyed(ANativeActivity* activity, AInputQueue* queue) {
+    (void)activity;
     (void)queue;
-    activity->inputQueue = nullptr;
+    g_input_queue.store(nullptr, std::memory_order_release);
 }
 
 void on_destroy(ANativeActivity* activity) {
@@ -268,10 +268,7 @@ PointerState pointer_state() noexcept {
 bool install_lifecycle() { return true; }
 
 void pump_input() {
-    if (g_engine.activity == nullptr) {
-        return;
-    }
-    AInputQueue* queue = g_engine.activity->inputQueue;
+    AInputQueue* queue = g_input_queue.load(std::memory_order_acquire);
     if (queue == nullptr) {
         return;
     }
