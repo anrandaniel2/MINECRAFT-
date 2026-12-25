@@ -847,15 +847,17 @@ fn fragment_solid(in: VertexOutput) -> @location(0) vec4<f32> {
     let uv_dx = dpdx(in.uv);
     @if(!OPAQUE_OVERDRAW)
     let uv_dy = dpdy(in.uv);
-    // Fully fogged fragments never reach the texel: where the output alpha is
-    // 1.0 regardless of the sample, skip the fetch as well as the shading.
+    // Fully fogged fragments never reach the texel. Solid runs carry no
+    // alpha cutout by construction (the mesher partitions on those flags),
+    // and at full fog the texel cannot affect RGB; opaque blending does not
+    // consume framebuffer alpha afterwards, so write the fog colour opaque
+    // and skip the fetch as well as the shading.
     @if(!OPAQUE_OVERDRAW && ENHANCED)
     if (distance_fog_amount(in.world_position) >= 1.0) {
         return vec4(atmosphere.fog_color_start.rgb, 1.0);
     }
     @if(!OPAQUE_OVERDRAW && !ENHANCED)
-    if (distance_fog_amount(in.world_position) >= 1.0
-        && (material_uses_overlay_mask(in.material_flags) || material_uses_native_leaf_colour(in.material_flags))) {
+    if (distance_fog_amount(in.world_position) >= 1.0) {
         return vec4(tint_to_linear(vec4(atmosphere.fog_gamma.rgb, 1.0)).rgb, 1.0);
     }
     @if(!OPAQUE_OVERDRAW)
