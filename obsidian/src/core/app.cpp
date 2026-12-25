@@ -270,9 +270,14 @@ base::Status App::initialize() {
                                    world::ChunkColumn& column) {
         (void)chunk_x;
         (void)chunk_z;
-        generator_->populate(*world_, column);
+        // Runs on a streamer worker: only the column is ours to touch.
+        generator_->populate(column);
     });
     streamer_->set_publish_callback([this](world::ChunkColumn& column) {
+        // Published columns arrive on the frame thread, which is what the light engine requires:
+        // its propagation queues are shared state, and seeding them from workers corrupted the
+        // heap (Scudo "invalid chunk state when deallocating" inside initialize_column).
+        world_->light().initialize_column(*world_, column);
         renderer_->terrain().invalidate(column.position().x / world::kSectionSize,
                                         column.position().z / world::kSectionSize);
     });

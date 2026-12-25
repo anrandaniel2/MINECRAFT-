@@ -77,7 +77,9 @@ private:
     std::int32_t centre_z_ = 0;
     std::int32_t radius_ = 0;
     bool view_changed_ = true;
-    std::uint64_t view_generation_ = 1;
+    // Workers compare their job's generation against the live one, so a view change on the frame
+    // thread and that comparison must not race.
+    std::atomic<std::uint64_t> view_generation_{1};
 
     std::deque<math::Vec3i> request_queue_;
     std::unordered_set<std::uint64_t> requested_;
@@ -85,6 +87,7 @@ private:
     std::deque<Job> completed_;
     std::atomic<std::uint32_t> in_flight_{0};
     StreamStats stats_;
+    // Written by workers and read by the frame thread, both under `completed_mutex_`.
     double total_produce_seconds_ = 0.0;
 };
 

@@ -19,8 +19,8 @@ covered by a test or a captured artifact in this repository. "Partial" names exa
 | --- | --- | --- |
 | Chunk storage (16x384x16, sections -4..19, sky+block light) | **Preserved** | `world/chunk.*`; empty sections cost nothing until written. |
 | Block palette + block behaviour flags | **Partial** | 12 built-in blocks with solid/opaque/liquid/light/tint/faces; pack-driven registry from `block-projection` carriers is not parsed yet. |
-| Skylight + block light propagation | **Preserved** | Two-phase BFS with removal (`world/light.cpp`); a placed opaque block shadows its column, a removed torch does not leave a halo. |
-| Terrain streaming (distance ordering, bounded apply) | **Preserved** | `world/streaming.cpp`; producers run on the shared pool, installation is budgeted per frame. |
+| Skylight + block light propagation | **Preserved** | Two-phase BFS with removal (`world/light.cpp`); a placed opaque block shadows its column, a removed torch does not leave a halo. Seeding runs where the column is installed (`world_tests`), not on the producing worker: concurrent queue growth corrupted the heap and killed the app. |
+| Terrain streaming (distance ordering, bounded apply) | **Preserved** | `world/streaming.cpp`; producers run on the shared pool, installation is budgeted per frame. A producer may touch only the column it was handed: the light engine, the world map and the mesh store belong to the frame thread that installs it (`LightEngine` traps a second thread in debug builds). |
 | Face culling, ambient occlusion, flat face light | **Preserved** | `meshing/chunk_mesher.cpp`. |
 | Smooth lighting (per-vertex light gradients) | **Partial** | Not implemented; the mesher uses flat face light + per-vertex AO, which is Bedrock's "smooth lighting off" path. Documented as a deliberate deviation, not an accident. |
 | Vanilla world generation | **Not claimed** | `TerrainGenerator` is Obsidian's deterministic local generator (value-noise hills, water fill, trees). It is not vanilla generation and is not presented as such. |

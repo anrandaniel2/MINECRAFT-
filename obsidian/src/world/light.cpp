@@ -1,6 +1,9 @@
 #include "obsidian/world/light.hpp"
 
 #include <array>
+#include <thread>
+
+#include "obsidian/base/log.hpp"
 
 #include "obsidian/world/world.hpp"
 
@@ -24,13 +27,28 @@ void store(World& world, math::Vec3i position, LightChannel channel, std::uint8_
 
 }  // namespace
 
+LightEngine::LightEngine() : owner_(std::this_thread::get_id()) {}
+
+void LightEngine::assert_owner_thread(const char* entry) const {
+#if !defined(NDEBUG)
+    if (owner_ != std::this_thread::get_id()) {
+        OBS_ERROR("world", "LightEngine::%s called off the owning thread", entry);
+        OBS_DEBUG_BREAK();
+    }
+#else
+    (void)entry;
+#endif
+}
+
 void LightEngine::clear() {
+    assert_owner_thread("clear");
     add_queue_.clear();
     remove_queue_.clear();
 }
 
 void LightEngine::seed(World& world, math::Vec3i position, LightChannel channel,
                        std::uint8_t level) {
+    assert_owner_thread("seed");
     if (light_of(world, position, channel) >= level) {
         return;
     }
@@ -39,6 +57,7 @@ void LightEngine::seed(World& world, math::Vec3i position, LightChannel channel,
 }
 
 void LightEngine::initialize_column(World& world, ChunkColumn& column) {
+    assert_owner_thread("initialize_column");
     const math::Vec3i base = column.position();
     // Full skylight above the surface, then let propagation darken what the overhangs shade.
     for (std::int32_t x = 0; x < kSectionSize; ++x) {
@@ -86,6 +105,7 @@ void LightEngine::initialize_column(World& world, ChunkColumn& column) {
 }
 
 void LightEngine::remove_light(World& world, math::Vec3i position, LightChannel channel) {
+    assert_owner_thread("remove_light");
     const std::uint8_t current = light_of(world, position, channel);
     if (current == 0) {
         return;
@@ -95,6 +115,7 @@ void LightEngine::remove_light(World& world, math::Vec3i position, LightChannel 
 }
 
 void LightEngine::on_block_changed(World& world, math::Vec3i position) {
+    assert_owner_thread("on_block_changed");
     const BlockState state = world.block(position);
     const BlockDefinition& definition = world.registry().find(state.id);
 
@@ -141,6 +162,7 @@ void LightEngine::on_block_changed(World& world, math::Vec3i position) {
 }
 
 void LightEngine::spread(World& world, std::uint32_t max_nodes) {
+    assert_owner_thread("spread");
     std::uint32_t processed = 0;
     // Removal pass: darken the region before re-lighting it.
     while (!remove_queue_.empty() && processed < max_nodes) {
@@ -201,6 +223,9 @@ void LightEngine::spread(World& world, std::uint32_t max_nodes) {
     processed_ += processed;
 }
 
-void LightEngine::process(World& world, std::uint32_t max_nodes) { spread(world, max_nodes); }
+void LightEngine::process(World& world, std::uint32_t max_nodes) {
+    assert_owner_thread("process");
+    spread(world, max_nodes);
+}
 
 }  // namespace obsidian::world

@@ -8,6 +8,7 @@
 #pragma once
 
 #include <cstdint>
+#include <thread>
 #include <vector>
 
 #include "obsidian/math/vec.hpp"
@@ -21,6 +22,7 @@ enum class LightChannel : std::uint8_t { Sky = 0, Block = 1 };
 
 class LightEngine {
 public:
+    LightEngine();
     // Seeds a freshly decoded column: full skylight above the surface, then propagation into
     // caves and shaded sides. Cheap because most of a column is uniformly lit.
     void initialize_column(World& world, ChunkColumn& column);
@@ -46,10 +48,15 @@ private:
         LightChannel channel = LightChannel::Sky;
     };
 
+    // Every mutating entry point checks that the caller is the thread that built the world; the
+    // propagation queues are shared state and a second thread corrupts them.
+    void assert_owner_thread(const char* entry) const;
+
     void seed(World& world, math::Vec3i position, LightChannel channel, std::uint8_t level);
     void remove_light(World& world, math::Vec3i position, LightChannel channel);
     void spread(World& world, std::uint32_t max_nodes);
 
+    std::thread::id owner_;
     std::vector<Node> add_queue_;
     std::vector<Node> remove_queue_;
     std::uint64_t processed_ = 0;

@@ -210,7 +210,7 @@ float TerrainGenerator::height_at(std::int32_t world_x, std::int32_t world_z) co
     return 62.0f + base * 22.0f + detail * 6.0f;
 }
 
-void TerrainGenerator::populate(World& world, ChunkColumn& column) const {
+void TerrainGenerator::populate(ChunkColumn& column) const {
     const math::Vec3i base = column.position();
     for (std::int32_t x = 0; x < kSectionSize; ++x) {
         for (std::int32_t z = 0; z < kSectionSize; ++z) {
@@ -235,7 +235,9 @@ void TerrainGenerator::populate(World& world, ChunkColumn& column) const {
         }
     }
     column.bump_version();
-    world.light().initialize_column(world, column);
+    // Lighting is seeded by the streamer when it installs the column, on the frame thread: the
+    // light engine keeps shared propagation queues, and a worker must not touch them. (Seeding it
+    // here was a real crash: concurrent queue growth corrupted the heap and Scudo aborted.)
 }
 
 void TerrainGenerator::decorate(World& world, ChunkColumn& column) const {

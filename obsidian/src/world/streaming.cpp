@@ -24,7 +24,7 @@ void ChunkStreamer::set_view(std::int32_t chunk_x, std::int32_t chunk_z, std::in
     centre_z_ = chunk_z;
     radius_ = std::max(radius, 0);
     view_changed_ = true;
-    ++view_generation_;
+    view_generation_.fetch_add(1, std::memory_order_acq_rel);
 }
 
 void ChunkStreamer::dispatch() {
@@ -81,7 +81,7 @@ std::uint32_t ChunkStreamer::update(std::uint32_t budget) {
         requested_.insert(key);
         ++stats_.in_flight;
         in_flight_.fetch_add(1, std::memory_order_acq_rel);
-        const std::uint64_t generation = view_generation_;
+        const std::uint64_t generation = view_generation_.load(std::memory_order_acquire);
         pool_.submit(
             [this, position, generation] {
                 Job job;
@@ -97,7 +97,7 @@ std::uint32_t ChunkStreamer::update(std::uint32_t budget) {
                 {
                     std::lock_guard<std::mutex> guard(completed_mutex_);
                     total_produce_seconds_ += elapsed;
-                    if (generation == view_generation_) {
+                    if (generation == view_generation_.load(std::memory_order_relaxed)) {
                         completed_.push_back(std::move(job));
                     }
                 }
@@ -136,8 +136,14 @@ std::uint32_t ChunkStreamer::update(std::uint32_t budget) {
     }
     stats_.resident_columns = static_cast<std::uint32_t>(world_.column_count());
     if (stats_.columns_produced > 0) {
+        double produce_seconds = 0.0;
+        {
+            // The workers add to this under the same lock; reading it unlocked was a real race.
+            std::lock_guard<std::mutex> guard(completed_mutex_);
+            produce_seconds = total_produce_seconds_;
+        }
         stats_.average_produce_ms =
-            1000.0 * total_produce_seconds_ / static_cast<double>(stats_.columns_produced);
+            1000.0 * produce_seconds / static_cast<double>(stats_.columns_produced);
     }
     return installed;
 }

@@ -1,23 +1,27 @@
 # Test suite. Every module contributes cases; CTest runs one binary per module tier so a
 # failure names the owning subsystem.
-set(OBSIDIAN_TEST_SOURCES
-    test_main.cpp
-    base_tests.cpp
-    math_tests.cpp)
-
-foreach(source ${OBSIDIAN_TEST_SOURCES})
-    if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/${source})
-        message(FATAL_ERROR "missing test source ${source}")
+# copy_tests(<target> <library> <sources...>): one binary per module tier, so a failure names the
+# subsystem that owns it and a test only links what it exercises.
+function(copy_tests target library)
+    set(sources ${ARGN})
+    foreach(source ${sources})
+        if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/${source})
+            message(FATAL_ERROR "missing test source ${source}")
+        endif()
+    endforeach()
+    add_executable(${target} test_main.cpp ${sources})
+    target_link_libraries(${target} PRIVATE ${library} obsidian_warnings)
+    target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    if(OBSIDIAN_SANITIZE)
+        target_compile_options(${target} PRIVATE -fsanitize=address,undefined
+            -fno-omit-frame-pointer)
+        target_link_options(${target} PRIVATE -fsanitize=address,undefined)
     endif()
-endforeach()
+    add_test(NAME ${target} COMMAND ${target})
+endfunction()
 
-add_executable(obsidian_tests ${OBSIDIAN_TEST_SOURCES})
-target_link_libraries(obsidian_tests PRIVATE obsidian_math obsidian_base obsidian_warnings)
-target_include_directories(obsidian_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+copy_tests(obsidian_tests obsidian_math base_tests.cpp math_tests.cpp)
+target_link_libraries(obsidian_tests PRIVATE obsidian_base)
 
-if(OBSIDIAN_SANITIZE)
-    target_compile_options(obsidian_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
-    target_link_options(obsidian_tests PRIVATE -fsanitize=address,undefined)
-endif()
-
-add_test(NAME obsidian_tests COMMAND obsidian_tests)
+copy_tests(obsidian_world_tests obsidian_world world_tests.cpp)
+target_link_libraries(obsidian_world_tests PRIVATE obsidian_base obsidian_math)

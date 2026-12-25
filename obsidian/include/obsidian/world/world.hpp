@@ -91,8 +91,11 @@ class TerrainGenerator {
 public:
     explicit TerrainGenerator(std::uint64_t seed) : seed_(seed) {}
 
-    void populate(World& world, ChunkColumn& column) const;
+    // Fills one column with terrain. The streamer calls this on a worker thread, so it must touch
+    // nothing but `column`: shared world state, lighting included, belongs to the owning thread.
+    void populate(ChunkColumn& column) const;
     // Adds trees and other features that cross column borders; called once neighbours exist.
+    // Writes blocks, so it has to run on the world's owning thread (lighting lives there).
     void decorate(World& world, ChunkColumn& column) const;
 
 private:
