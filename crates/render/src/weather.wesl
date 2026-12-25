@@ -133,11 +133,23 @@ fn weather_fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         discard;
     }
     let lit = lit_colour(texel.rgb, light_colour(240u));
-    let fog = clamp(
-        (distance(in.world_position, view.world_position) - atmosphere.fog_color_start.w)
-            / max(atmosphere.fog_end_time.x - atmosphere.fog_color_start.w, 0.0001),
-        0.0,
-        1.0,
-    );
+    // Inside the near edge or past the far edge the amount is exact without
+    // the root and division; weather particles mostly sit inside the near edge.
+    let fog_start = atmosphere.fog_color_start.w;
+    let fog_end = atmosphere.fog_end_time.x;
+    let to_camera = in.world_position - view.world_position;
+    let distance_squared = dot(to_camera, to_camera);
+    var fog = 0.0;
+    if (!(fog_start >= 0.0 && distance_squared <= fog_start * fog_start)) {
+        if (fog_end > fog_start && distance_squared >= fog_end * fog_end) {
+            fog = 1.0;
+        } else {
+            fog = clamp(
+                (sqrt(distance_squared) - fog_start) / max(fog_end - fog_start, 0.0001),
+                0.0,
+                1.0,
+            );
+        }
+    }
     return vec4(mix(lit, atmosphere.fog_color_start.rgb, fog), texel.a);
 }

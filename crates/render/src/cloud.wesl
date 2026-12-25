@@ -120,7 +120,15 @@ fn native_cloud_vertex_colour(record: ViewportCloudQuad, world_position: vec3<f3
     ) / 255.0;
     var colour = baked * native_cloud.colour;
     // Current Clouds material fades the per-texel vertices, not the fragment.
-    colour.a *= distance_fade(distance(world_position, view.world_position));
+    // Inside the fade start the factor is exactly 1, decidable on squared
+    // distance without the root distance_fade would take.
+    let fade_distance = atmosphere.fog_end_time.w;
+    let to_camera = world_position - view.world_position;
+    let fade_start_distance = CLOUD_FADE_START * fade_distance;
+    if (fade_distance <= 0.0 || (CLOUD_FADE_START >= 0.0 && dot(to_camera, to_camera) <= fade_start_distance * fade_start_distance)) {
+        return colour;
+    }
+    colour.a *= distance_fade(sqrt(dot(to_camera, to_camera)));
     return colour;
 }
 

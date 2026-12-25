@@ -1,6 +1,6 @@
 // Section placement and texture animation records shared by every terrain program.
 @if(PACKED_TERRAIN)
-import render::terrain_tables::{terrain_word, terrain_length};
+import render::terrain_tables::{terrain_word, terrain_word_unchecked, terrain_length};
 
 struct ChunkOrigin { value: vec4<i32>, stream_bases: vec4<u32> }
 // ANIMATION_GPU_LAYOUT
@@ -16,7 +16,7 @@ fn chunk_origins(index: u32) -> ChunkOrigin {
     @if(PACKED_TERRAIN) {
         if (index >= chunk_origins_length()) { var empty: ChunkOrigin; return empty; }
         let base = index * 8u;
-        return ChunkOrigin(bitcast<vec4<i32>>(vec4(terrain_word(2u, base + 0u), terrain_word(2u, base + 1u), terrain_word(2u, base + 2u), terrain_word(2u, base + 3u))), vec4(terrain_word(2u, base + 4u), terrain_word(2u, base + 5u), terrain_word(2u, base + 6u), terrain_word(2u, base + 7u)));
+        return ChunkOrigin(bitcast<vec4<i32>>(vec4(terrain_word_unchecked(2u, base + 0u), terrain_word_unchecked(2u, base + 1u), terrain_word_unchecked(2u, base + 2u), terrain_word_unchecked(2u, base + 3u))), vec4(terrain_word_unchecked(2u, base + 4u), terrain_word_unchecked(2u, base + 5u), terrain_word_unchecked(2u, base + 6u), terrain_word_unchecked(2u, base + 7u)));
     }
 }
 
@@ -34,7 +34,7 @@ fn animations(index: u32) -> AnimationGpu {
     @if(PACKED_TERRAIN) {
         if (index >= animations_length()) { var empty: AnimationGpu; return empty; }
         let base = index * 4u;
-        return AnimationGpu(terrain_word(9u, base + 0u), terrain_word(9u, base + 1u), terrain_word(9u, base + 2u), terrain_word(9u, base + 3u));
+        return AnimationGpu(terrain_word_unchecked(9u, base + 0u), terrain_word_unchecked(9u, base + 1u), terrain_word_unchecked(9u, base + 2u), terrain_word_unchecked(9u, base + 3u));
     }
 }
 

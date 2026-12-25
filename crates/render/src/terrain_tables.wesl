@@ -12,6 +12,12 @@ fn terrain_word(binding: u32, index: u32) -> u32 {
     return terrain_tables[terrain_tables[binding * 2u] + index];
 }
 
+// Reads one word of a record the caller has already bounds-checked, so a
+// multi-word record pays one header validation instead of one per word.
+fn terrain_word_unchecked(binding: u32, index: u32) -> u32 {
+    return terrain_tables[terrain_tables[binding * 2u] + index];
+}
+
 // Checks the record before multiplying, so a bad index cannot wrap into a valid record.
 fn terrain_field(binding: u32, index: u32, stride: u32, field: u32) -> u32 {
     if (index >= terrain_length(binding) / stride || field >= stride) { return 0u; }

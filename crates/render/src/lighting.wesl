@@ -9,13 +9,31 @@ fn cutout_sample(texels: array<vec4<f32>, 4>, fraction: vec2<f32>, footprint: ve
     let coverage = mix(mix(mask.x, mask.y, weight.x), mix(mask.z, mask.w, weight.x), weight.y);
     var colour = texels[0];
     var nearest = 1000000.0;
-    for (var index = 0u; index < 4u; index++) {
-        let offset = fraction - vec2(f32(index & 1u), f32(index >> 1u));
-        let distance_squared = dot(offset, offset);
-        if (texels[index].a >= threshold && distance_squared < nearest) {
-            colour = texels[index];
-            nearest = distance_squared;
-        }
+    // Unrolled with literal indices: a loop-carried dynamic index into the
+    // local texel array can spill it to private memory on mobile compilers.
+    let offset0 = fraction;
+    let offset1 = fraction - vec2(1.0, 0.0);
+    let offset2 = fraction - vec2(0.0, 1.0);
+    let offset3 = fraction - vec2(1.0);
+    let distance0 = dot(offset0, offset0);
+    let distance1 = dot(offset1, offset1);
+    let distance2 = dot(offset2, offset2);
+    let distance3 = dot(offset3, offset3);
+    if (texels[0].a >= threshold && distance0 < nearest) {
+        colour = texels[0];
+        nearest = distance0;
+    }
+    if (texels[1].a >= threshold && distance1 < nearest) {
+        colour = texels[1];
+        nearest = distance1;
+    }
+    if (texels[2].a >= threshold && distance2 < nearest) {
+        colour = texels[2];
+        nearest = distance2;
+    }
+    if (texels[3].a >= threshold && distance3 < nearest) {
+        colour = texels[3];
+        nearest = distance3;
     }
     return CutoutSample(coverage, colour);
 }
@@ -91,14 +109,64 @@ fn cutout_alpha_2d(image: texture_2d<f32>, uv: vec2<f32>, dx: vec2<f32>, dy: vec
 
 // Native ordinary materials compose normalized UNORM RGB. Bevy's sRGB textures
 // and targets need these transfers at the boundaries, never between products.
+//
+// On the canonical [0, 1] range the power segments run as polynomials instead
+// of `pow`, which costs two special-function operations per channel on every
+// fragment of every material: Horner in gamma for the decode (worst error
+// 0.06 of an 8-bit step after the output re-encode, measured over the range)
+// and Horner in sqrt(linear) for the encode (worst error 0.07 of a step).
+// Outside [0, 1] the exact `pow` forms still run.
+fn srgb_encode_channel(linear: f32) -> f32 {
+    if (linear <= 0.0031308) {
+        return 12.92 * linear;
+    }
+    if (linear >= 1.0) {
+        return 1.055 * pow(linear, 1.0 / 2.4) - 0.055;
+    }
+    let root = sqrt(linear);
+    var value = 1.227309145;
+    value = value * root - 5.187916364;
+    value = value * root + 9.17880889;
+    value = value * root - 8.895929615;
+    value = value * root + 5.261661758;
+    value = value * root - 2.132961621;
+    value = value * root + 1.59162836;
+    return value * root - 0.04252221623;
+}
+
+fn srgb_decode_channel(gamma: f32) -> f32 {
+    if (gamma <= 0.04045) {
+        return gamma / 12.92;
+    }
+    if (gamma >= 1.0) {
+        let unit = (gamma + 0.055) / 1.055;
+        return pow(unit, 2.4);
+    }
+    var value = -0.04897345086;
+    value = value * gamma + 0.2073337988;
+    value = value * gamma - 0.409127076;
+    value = value * gamma + 0.7008987237;
+    value = value * gamma + 0.5164678436;
+    value = value * gamma + 0.03244625294;
+    return value * gamma + 0.0009450853499;
+}
+
 fn tint_to_gamma(rgba: vec4<f32>) -> vec4<f32> {
-    let linear = rgba.rgb;
-    return vec4(select(12.92 * linear, 1.055 * pow(linear, vec3(1.0 / 2.4)) - 0.055, linear > vec3(0.0031308)), rgba.a);
+    return vec4(
+        srgb_encode_channel(rgba.r),
+        srgb_encode_channel(rgba.g),
+        srgb_encode_channel(rgba.b),
+        rgba.a,
+    );
 }
 
 fn tint_to_linear(rgba: vec4<f32>) -> vec4<f32> {
-    let gamma = rgba.rgb;
-    return vec4(select(gamma / 12.92, pow((gamma + 0.055) / 1.055, vec3(2.4)), gamma > vec3(0.04045)), rgba.a);
+    return vec4(
+        srgb_decode_channel(rgba.r),
+        srgb_decode_channel(rgba.g),
+        srgb_decode_channel(rgba.b),
+        rgba.a,
+    );
 }
 
 struct LightmapUniform {
@@ -116,8 +184,10 @@ struct PointLightUniform {
 @group(1) @binding(2) var<uniform> world_point_light: PointLightUniform;
 
 // Returns the brightest smooth block-light level contributed by any source.
+// enabled.y is the upload's any-active-source flag: with no live source the
+// loop could only return 0, so skip its per-fragment uniform reads entirely.
 fn point_light_block_level(position: vec3<f32>) -> f32 {
-    if (world_point_light.enabled.x < 0.5) { return 0.0; }
+    if (world_point_light.enabled.x < 0.5 || world_point_light.enabled.y < 0.5) { return 0.0; }
     var result = 0.0;
     for (var source_index = 0u; source_index < 8u; source_index += 1u) {
         let source = world_point_light.sources[source_index];
@@ -160,9 +230,14 @@ fn terrain_light_colour(levels: vec2<f32>) -> vec3<f32> {
     let lower = vec2<u32>(floor(coordinate));
     let upper = min(lower + vec2(1u), vec2(last));
     let fraction = coordinate - vec2<f32>(lower);
+    // Offsets from the lower texel (0 or 1 per axis), so each corner index is
+    // one addition instead of rebuilding both packed coordinates.
+    let origin = lower.x | (lower.y << 4u);
+    let step_x = upper.x - lower.x;
+    let step_y = (upper.y - lower.y) << 4u;
     return mix(
-        mix(native_light_texel(lower.x | (lower.y << 4u)), native_light_texel(upper.x | (lower.y << 4u)), fraction.x),
-        mix(native_light_texel(lower.x | (upper.y << 4u)), native_light_texel(upper.x | (upper.y << 4u)), fraction.x),
+        mix(native_light_texel(origin), native_light_texel(origin + step_x), fraction.x),
+        mix(native_light_texel(origin + step_y), native_light_texel(origin + step_x + step_y), fraction.x),
         fraction.y,
     );
 }
@@ -301,7 +376,17 @@ struct WorldAtmosphere {
 fn world_fog_amount(position: vec3<f32>, camera: vec3<f32>) -> f32 {
     let start = world_atmosphere.fog_color_start.w;
     let end = world_atmosphere.fog_end_time.x;
-    return clamp((distance(position, camera) - start) / max(end - start, 0.0001), 0.0, 1.0);
+    let to_camera = position - camera;
+    let distance_squared = dot(to_camera, to_camera);
+    // Fragments inside the near edge or past the far edge have the exact end
+    // amounts; only the graded band between them needs the root and division.
+    if (start >= 0.0 && distance_squared <= start * start) {
+        return 0.0;
+    }
+    if (end > start && distance_squared >= end * end) {
+        return 1.0;
+    }
+    return clamp((sqrt(distance_squared) - start) / max(end - start, 0.0001), 0.0, 1.0);
 }
 
 fn world_distance_fog(colour: vec3<f32>, position: vec3<f32>, camera: vec3<f32>) -> vec3<f32> {

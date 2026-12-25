@@ -1,7 +1,7 @@
 //! One compact position entry per attached actor, shared by all of its shapes.
 
 use super::PrimitiveSlots;
-use std::collections::HashMap;
+use hashbrown::HashMap;
 
 /// Attachment deliberately carries translation only, matching vanilla debug drawing.
 #[repr(C)]
