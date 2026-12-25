@@ -110,17 +110,27 @@ std::uint8_t World::block_light(math::Vec3i position) const noexcept {
 }
 
 void World::set_sky_light(math::Vec3i position, std::uint8_t value) {
-    ChunkColumn& target = ensure_column(math::floor_div(position.x, kSectionSize),
-                                       math::floor_div(position.z, kSectionSize));
-    target.set_sky_light(math::floor_mod(position.x, kSectionSize), position.y,
-                         math::floor_mod(position.z, kSectionSize), value);
+    // Light for a column that is not loaded is dropped rather than creating it: a column that only
+    // ever held light reads as resident to the streamer, so it would never be produced and the
+    // terrain there stayed a hole. The column is seeded again when it actually arrives.
+    ChunkColumn* target =
+        column(math::floor_div(position.x, kSectionSize), math::floor_div(position.z, kSectionSize));
+    if (target == nullptr) {
+        return;
+    }
+    target->set_sky_light(math::floor_mod(position.x, kSectionSize), position.y,
+                          math::floor_mod(position.z, kSectionSize), value);
 }
 
 void World::set_block_light(math::Vec3i position, std::uint8_t value) {
-    ChunkColumn& target = ensure_column(math::floor_div(position.x, kSectionSize),
-                                       math::floor_div(position.z, kSectionSize));
-    target.set_block_light(math::floor_mod(position.x, kSectionSize), position.y,
-                           math::floor_mod(position.z, kSectionSize), value);
+    // Same rule as set_sky_light: never invent a column for a light write.
+    ChunkColumn* target =
+        column(math::floor_div(position.x, kSectionSize), math::floor_div(position.z, kSectionSize));
+    if (target == nullptr) {
+        return;
+    }
+    target->set_block_light(math::floor_mod(position.x, kSectionSize), position.y,
+                            math::floor_mod(position.z, kSectionSize), value);
 }
 
 bool World::is_solid(math::Vec3i position) const noexcept {

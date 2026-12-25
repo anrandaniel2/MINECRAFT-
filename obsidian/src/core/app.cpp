@@ -29,6 +29,8 @@ namespace {
 // Screenshots are captured after the streaming pipeline has had time to fill the view, so a capture
 // shows terrain rather than the startup screen.
 constexpr std::uint64_t kScreenshotWarmupFrames = 90;
+constexpr float kSpawnX = 8.0f;
+constexpr float kSpawnZ = 8.0f;
 
 void log_sink(const base::LogRecord& record) {
     // One writer for every build: logcat on Android, stderr elsewhere.
@@ -285,7 +287,9 @@ base::Status App::initialize() {
     // Place the player on the terrain before the first frame so the camera is never underground.
     (void)streamer_->update(64);
     sim::PlayerState spawn;
-    controller_.place_on_surface(*world_, spawn, 8.0f, 8.0f);
+    // Placeholder until the spawn column exists (see run()): the top of the world is empty space,
+    // so the camera cannot start inside rock while the streamer is still producing.
+    spawn.position = math::Vec3{kSpawnX, static_cast<float>(world::kMaxWorldY), kSpawnZ};
     player_ = spawn;
     player_.flying = false;
 
@@ -411,13 +415,25 @@ void App::step_tick(float delta_seconds) {
     input.sprint = ui_runtime_.touch_controls().sprint;
     input.forward = ui_runtime_.touch_controls().move_y;
     input.strafe = ui_runtime_.touch_controls().move_x;
-    if (input.forward == 0.0f && input.strafe == 0.0f) {
-        // Keyboard fallback for desktop debugging and the benchmark camera.
+    if (input.forward == 0.0f && input.strafe == 0.0f && options_.benchmark &&
+        options_.screenshot_path.empty()) {
+        // The benchmark walks forward so its numbers include streaming new columns. Captures must
+        // not: a capture walks off the terrain it is supposed to show, and on a device with no
+        // touch input this made the player walk into the void unaided.
         input.forward = 0.35f;
     }
-    controller_.step(*world_, player_, input);
+    // Physics stays parked until the spawn column has placed the player on the surface, otherwise
+    // gravity carries the camera down through terrain that has not streamed in yet.
+    if (spawned_) {
+        controller_.step(*world_, player_, input);
+    }
     // Lighting flood is bounded per tick so a large edit cannot stall the frame that follows it.
     world_->light().process(*world_, 2048);
+    // Light arrives after a column is first meshed; rebuild the meshes it changed so the new
+    // light is actually visible instead of leaving those sections black.
+    for (const math::Vec3i& column : world_->light().take_dirty_columns()) {
+        renderer_->terrain().invalidate(column.x, column.z);
+    }
 }
 
 void App::handle_ui_event(const ui::UiEvent& event) {
@@ -545,6 +561,17 @@ base::Status App::run(std::int32_t max_frames) {
             accumulator_ -= sim::kTickSeconds;
         }
         (void)streamer_->update(4);
+        if (!spawned_ && world_->column_count() > 0) {
+            // Retry until the spawn column is present: at startup the columns the streamer was
+            // asked for may still be in flight, and placing the player on empty ground dropped
+            // the camera into the void (the world scrolled away and only the sky was left).
+            sim::PlayerState candidate = player_;
+            controller_.place_on_surface(*world_, candidate, kSpawnX, kSpawnZ);
+            if (candidate.on_ground) {
+                player_ = candidate;
+                spawned_ = true;
+            }
+        }
         pump_network();
 
         if (ui_runtime_.active_screen() == ui::ScreenId::Startup) {

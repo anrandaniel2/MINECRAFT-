@@ -487,9 +487,12 @@ base::Result<VkPipeline> PipelineLibrary::build(const PipelineDesc& desc, VkRend
     raster.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
     raster.polygonMode = VK_POLYGON_MODE_FILL;
     raster.cullMode = to_vk_cull(desc.cull);
-    // Clockwise front faces: Bedrock's cube winding and the mesher's output are clockwise when
-    // viewed from outside the block.
-    raster.frontFace = VK_FRONT_FACE_CLOCKWISE;
+    // Front faces are counter-clockwise in Vulkan's y-down framebuffer coordinates. Checking this
+    // by hand is easy to get backwards: project a block's top face through render::Camera and the
+    // signed area of the projected triangle is negative, which is the counter-clockwise side. With
+    // VK_FRONT_FACE_CLOCKWISE every terrain face was culled and the device showed only the clear
+    // colour; obsidian_render_tests pins the winding so it cannot drift again.
+    raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
     raster.lineWidth = 1.0f;
     // Depth clamp lets the shadow and far-terrain passes keep geometry without a near clip.
     raster.depthClampEnable = VK_FALSE;

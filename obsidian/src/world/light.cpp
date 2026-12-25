@@ -1,5 +1,6 @@
 #include "obsidian/world/light.hpp"
 
+#include <algorithm>
 #include <array>
 #include <thread>
 
@@ -44,6 +45,28 @@ void LightEngine::clear() {
     assert_owner_thread("clear");
     add_queue_.clear();
     remove_queue_.clear();
+    dirty_columns_.clear();
+}
+
+void LightEngine::mark_dirty(math::Vec3i position) {
+    const auto chunk_x = static_cast<std::uint32_t>(math::floor_div(position.x, kSectionSize));
+    const auto chunk_z = static_cast<std::uint32_t>(math::floor_div(position.z, kSectionSize));
+    dirty_columns_.insert((static_cast<std::uint64_t>(chunk_x) << 32u) | chunk_z);
+}
+
+std::vector<math::Vec3i> LightEngine::take_dirty_columns() {
+    assert_owner_thread("take_dirty_columns");
+    std::vector<math::Vec3i> columns;
+    columns.reserve(dirty_columns_.size());
+    for (const std::uint64_t key : dirty_columns_) {
+        columns.push_back(math::Vec3i{static_cast<std::int32_t>(key >> 32u), 0,
+                                      static_cast<std::int32_t>(key & 0xffffffffu)});
+    }
+    std::sort(columns.begin(), columns.end(), [](const math::Vec3i& a, const math::Vec3i& b) {
+        return a.x != b.x ? a.x < b.x : a.z < b.z;
+    });
+    dirty_columns_.clear();
+    return columns;
 }
 
 void LightEngine::seed(World& world, math::Vec3i position, LightChannel channel,
@@ -53,12 +76,18 @@ void LightEngine::seed(World& world, math::Vec3i position, LightChannel channel,
         return;
     }
     store(world, position, channel, level);
+    mark_dirty(position);
     add_queue_.push_back(Node{position, level, channel});
 }
 
 void LightEngine::initialize_column(World& world, ChunkColumn& column) {
     assert_owner_thread("initialize_column");
     const math::Vec3i base = column.position();
+    // Lowest y that received open-sky light, per (x, z); kMaxWorldY + 1 when the column is covered
+    // from the top. This is the height map the frontier below is derived from.
+    std::array<std::int32_t, kSectionSize * kSectionSize> sky_top{};
+    sky_top.fill(kMaxWorldY + 1);
+
     // Full skylight above the surface, then let propagation darken what the overhangs shade.
     for (std::int32_t x = 0; x < kSectionSize; ++x) {
         for (std::int32_t z = 0; z < kSectionSize; ++z) {
@@ -70,33 +99,106 @@ void LightEngine::initialize_column(World& world, ChunkColumn& column) {
                     break;
                 }
                 column.set_sky_light(x, y, z, level);
-                if (world.registry().find(state.id).light_attenuation >= 15) {
+                // Light travelling straight down through open air does not fade (that is what
+                // makes a roof cast a sharp shadow); it only loses the block's own attenuation.
+                // Decrementing every step turned the whole sky into level 1, so every face the
+                // mesher saw was lit at 1/15 and the terrain rendered almost black.
+                const std::uint8_t attenuation = world.registry().find(state.id).light_attenuation;
+                if (attenuation >= 15) {
                     break;
                 }
-                if (level > 1) {
-                    --level;
-                }
+                sky_top[static_cast<std::size_t>(z * kSectionSize + x)] = y;
+                level = level > attenuation ? static_cast<std::uint8_t>(level - attenuation) : 0;
             }
             // Emitters inside the column seed the block channel.
             for (y = kMinWorldY; y <= kMaxWorldY; ++y) {
                 const BlockState state = column.get(x, y, z);
                 const std::uint8_t emission = world.registry().find(state.id).light_emission;
                 if (emission > 0) {
-                    const math::Vec3i world_pos{base.x * kSectionSize + x, y,
-                                                base.z * kSectionSize + z};
+                    // column.position() is already a block coordinate (ensure_column multiplies by
+                    // kSectionSize), so adding the local offset gives the world position. Scaling
+                    // it again queued every emitter and sky seed sixteen chunks away.
+                    const math::Vec3i world_pos{base.x + x, y, base.z + z};
                     if (column.block_light(x, y, z) < emission) {
                         column.set_block_light(x, y, z, emission);
                         add_queue_.push_back(Node{world_pos, emission, LightChannel::Block});
                     }
                 }
             }
-            // Sky border seeds let propagation reach shaded pockets next to open sky.
-            for (y = kMinWorldY; y <= kMaxWorldY; ++y) {
-                const std::uint8_t sky = column.sky_light(x, y, z);
-                if (sky > 1) {
-                    add_queue_.push_back(
-                        Node{math::Vec3i{base.x * kSectionSize + x, y, base.z * kSectionSize + z},
-                             sky, LightChannel::Sky});
+        }
+    }
+
+    // Queue only the frontier. Every open-air cell already holds its final level, so queueing all
+    // of them put the whole air volume (~64k nodes for one column, ~28 ms) through propagation; the
+    // per-tick budget could never drain that, columns were meshed before their light arrived, and
+    // the terrain rendered almost black. What still needs work is the boundary between lit and
+    // shaded cells: the shaded pockets next to open sky, which the frontier below finds from the
+    // per-column sky_top height map instead of comparing every cell.
+    const auto queue_sky_band = [&](std::int32_t x, std::int32_t z, std::int32_t y_begin,
+                                    std::int32_t y_end) {
+        for (std::int32_t y = y_begin; y < y_end; ++y) {
+            const std::uint8_t level = column.sky_light(x, y, z);
+            if (level > 1) {
+                add_queue_.push_back(
+                    Node{math::Vec3i{base.x + x, y, base.z + z}, level, LightChannel::Sky});
+            }
+        }
+    };
+    for (std::int32_t x = 0; x < kSectionSize; ++x) {
+        for (std::int32_t z = 0; z < kSectionSize; ++z) {
+            const auto index = static_cast<std::size_t>(z * kSectionSize + x);
+            const std::int32_t own = sky_top[index];
+            // A neighbour whose sky starts higher is covered by a roof, so the cells between the
+            // two heights on the open side are the ones that can light it.
+            if (x + 1 < kSectionSize) {
+                const std::int32_t other = sky_top[index + 1u];
+                if (other > own) {
+                    queue_sky_band(x, z, own, other);
+                } else if (own > other) {
+                    queue_sky_band(x + 1, z, other, own);
+                }
+            }
+            if (z + 1 < kSectionSize) {
+                const std::int32_t other = sky_top[index + kSectionSize];
+                if (other > own) {
+                    queue_sky_band(x, z, own, other);
+                } else if (own > other) {
+                    queue_sky_band(x, z + 1, other, own);
+                }
+            }
+            // Translucent blocks (water, leaves) and ceilings of the same column: the lowest lit
+            // cell of a run is the only one that can push light further down.
+            if (own <= kMaxWorldY && own - 1 >= kMinWorldY &&
+                !world.registry().is_opaque(column.get(x, own - 1, z)) &&
+                column.sky_light(x, own - 1, z) < column.sky_light(x, own, z)) {
+                queue_sky_band(x, z, own, own + 1);
+            }
+            // Across the column border the height map does not apply: ask the world, which knows
+            // the neighbour's light (and reports open sky for a column that is not loaded yet).
+            if (x == 0 || x == kSectionSize - 1 || z == 0 || z == kSectionSize - 1) {
+                const std::int32_t begin = own <= kMaxWorldY ? own : kMinWorldY;
+                for (std::int32_t y = begin; y <= kMaxWorldY; ++y) {
+                    const std::uint8_t level = column.sky_light(x, y, z);
+                    if (level <= 1) {
+                        continue;
+                    }
+                    const math::Vec3i world_pos{base.x + x, y, base.z + z};
+                    bool needed = false;
+                    if (x == 0) {
+                        needed = world.sky_light(world_pos + math::Vec3i{-1, 0, 0}) < level;
+                    }
+                    if (!needed && x == kSectionSize - 1) {
+                        needed = world.sky_light(world_pos + math::Vec3i{1, 0, 0}) < level;
+                    }
+                    if (!needed && z == 0) {
+                        needed = world.sky_light(world_pos + math::Vec3i{0, 0, -1}) < level;
+                    }
+                    if (!needed && z == kSectionSize - 1) {
+                        needed = world.sky_light(world_pos + math::Vec3i{0, 0, 1}) < level;
+                    }
+                    if (needed) {
+                        add_queue_.push_back(Node{world_pos, level, LightChannel::Sky});
+                    }
                 }
             }
         }
@@ -111,6 +213,7 @@ void LightEngine::remove_light(World& world, math::Vec3i position, LightChannel 
         return;
     }
     store(world, position, channel, 0);
+    mark_dirty(position);
     remove_queue_.push_back(Node{position, current, channel});
 }
 
@@ -180,6 +283,7 @@ void LightEngine::spread(World& world, std::uint32_t max_nodes) {
             }
             if (level < node.level) {
                 store(world, neighbour, node.channel, 0);
+                mark_dirty(neighbour);
                 remove_queue_.push_back(Node{neighbour, level, node.channel});
             } else if (level >= node.level) {
                 add_queue_.push_back(Node{neighbour, level, node.channel});
@@ -217,6 +321,7 @@ void LightEngine::spread(World& world, std::uint32_t max_nodes) {
                 continue;
             }
             store(world, neighbour, node.channel, candidate);
+            mark_dirty(neighbour);
             add_queue_.push_back(Node{neighbour, candidate, node.channel});
         }
     }

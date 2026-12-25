@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 #include "obsidian/math/vec.hpp"
@@ -39,6 +40,12 @@ public:
         return static_cast<std::uint32_t>(add_queue_.size() + remove_queue_.size());
     }
     [[nodiscard]] std::uint64_t nodes_processed() const noexcept { return processed_; }
+
+    // Chunk columns whose light values changed since the last call, as (chunk_x, 0, chunk_z).
+    // Propagation runs over several frames, so a mesh built when its column first arrived is
+    // stale until the renderer rebuilds the columns this reports.
+    [[nodiscard]] std::vector<math::Vec3i> take_dirty_columns();
+
     void clear();
 
 private:
@@ -52,6 +59,9 @@ private:
     // propagation queues are shared state and a second thread corrupts them.
     void assert_owner_thread(const char* entry) const;
 
+    // Records that a world position's light changed so its column gets remeshed.
+    void mark_dirty(math::Vec3i position);
+
     void seed(World& world, math::Vec3i position, LightChannel channel, std::uint8_t level);
     void remove_light(World& world, math::Vec3i position, LightChannel channel);
     void spread(World& world, std::uint32_t max_nodes);
@@ -59,6 +69,7 @@ private:
     std::thread::id owner_;
     std::vector<Node> add_queue_;
     std::vector<Node> remove_queue_;
+    std::unordered_set<std::uint64_t> dirty_columns_;
     std::uint64_t processed_ = 0;
 };
 

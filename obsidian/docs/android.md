@@ -59,6 +59,47 @@ That tombstone also showed the engine running on the **reference (CPU) rasterise
 initialisation failed on the device and the client fell back, logging the reason at error level. Pull
 `adb logcat -s obsidian` for a line starting `Vulkan unavailable (` to see which call refused.
 
+## Reading a black screen
+
+A frame that presents only the clear colour is not "the GPU did nothing"; every one of the four
+reasons found so far was a contract mismatch that the headless capture can reproduce. Run the same
+build with `--screenshot` and look at the PNG before touching the device:
+
+```
+obsidian --screenshot=/tmp/shot.png --backend=reference --width=640 --height=360
+```
+
+1. **Viewport was the maximum swapchain extent.** `render_graph` stamped every pass with
+   `caps().max_swapchain_extent` (16384x16384 on desktop) instead of leaving the area empty so the
+   backend could use the surface. The viewport then covered a 16384-pixel square and all geometry
+   landed outside the framebuffer. An empty `PassDesc::render_area` now means "the whole surface" in
+   both backends; `obsidian_render_tests/empty_render_area_covers_the_whole_surface` pins it.
+2. **Front-face winding disagreed with Vulkan.** A block's top face, projected through
+   `render::Camera`, has a negative signed area in the framebuffer's y-down coordinates, i.e. it is
+   counter-clockwise. The pipelines declared `VK_FRONT_FACE_CLOCKWISE` and the reference backend
+   treated the same side as back, so *both* backends culled every terrain triangle.
+   `obsidian_render_tests/block_faces_are_front_facing_counter_clockwise` derives the expected side
+   from the camera instead of from a hand-written triangle.
+3. **Sky light decayed one level per block straight down.** `initialize_column` decremented the level
+   at every step, so all open sky held level 1 out of 15: meshed faces came out at 1/15 brightness
+   and the terrain read as black despite correct geometry. Skylight now only loses the block's own
+   attenuation, which is what makes a roof cast a sharp shadow.
+4. **Everything was seeded, so nothing finished.** Seeding queued every open-air cell (~64k nodes
+   per column, ~28 ms) into a propagation queue drained 2048 nodes per tick, so meshes were always
+   built before their light arrived. Seeding now writes the open-sky levels directly and queues only
+   the frontier (the cells bordering something darker, derived from a per-column sky-top height map);
+   a column costs about 2 ms and drains in one bounded call. `LightEngine::take_dirty_columns()` also
+   lets the renderer remesh what late light touched instead of leaving those sections dark.
+
+Two smaller faults surfaced while chasing the above: the block registry's atlas tile indices did not
+match `assets::builtin_tile_names()` (grass drew with stone, dirt with grass —
+`obsidian_render_tests/builtin_blocks_use_their_own_textures` and
+`builtin_atlas_tiles_match_the_block_registry` now pin the mapping), and the camera could spawn
+before its column existed, which put the player under the world where gravity dropped it into the
+void. The player is now placed on the surface as soon as the spawn column arrives, and the
+"keyboard fallback" that walked forward when no touch input was present only applies to the
+benchmark camera.
+
 ## What is wired, and what is not
 
 A verified build (run 51849643497, ten minutes end to end) produced

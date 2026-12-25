@@ -312,8 +312,12 @@ void Rasterizer::raster_triangle(const ScreenVertex& a, const ScreenVertex& b,
         return;
     }
     if (cull_ != CullMode::None) {
-        // Screen space is Y-down, so a counter-clockwise triangle in clip space has positive
-        // area here. Back faces are the negative ones.
+        // edge_function is the negated signed area, so a positive `area` here means the triangle is
+        // counter-clockwise in the framebuffer's Y-down coordinates — the front side. That is the
+        // convention the pipelines declare to Vulkan (VK_FRONT_FACE_COUNTER_CLOCKWISE); project a
+        // block's top face through render::Camera and its signed area comes out negative, which is
+        // this same side. Getting it backwards culls every terrain face and leaves only the clear
+        // colour, which is what obsidian_render_tests pins.
         const bool front_facing = area > 0.0f;
         if ((cull_ == CullMode::Back && !front_facing) || (cull_ == CullMode::Front && front_facing)) {
             return;

@@ -120,6 +120,10 @@ private:
     std::uint64_t frame_number_ = 0;
     bool initialized_ = false;
     bool quit_ = false;
+    // The spawn column streams in after initialisation, so the player is only placed on the
+    // surface once the world actually has one; before that highest_block() is empty and the
+    // player would spawn at the bottom of the world and fall into the void.
+    bool spawned_ = false;
     bool debug_overlay_ = false;
     bool joined_ = false;
     std::string chat_draft_;

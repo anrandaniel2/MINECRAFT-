@@ -22,16 +22,24 @@ BlockRegistry::BlockRegistry() {
 
     define_simple(kAirBlock, "minecraft:air", false, false, RenderLayer::Opaque, -1);
     definitions_[kAirBlock].light_attenuation = 0;
-    define_simple(kStoneBlock, "minecraft:stone", true, true, RenderLayer::Opaque, 1);
-    define_simple(kDirtBlock, "minecraft:dirt", true, true, RenderLayer::Opaque, 2);
-    define_simple(kSandBlock, "minecraft:sand", true, true, RenderLayer::Opaque, 3);
-    define_simple(kLogBlock, "minecraft:log", true, true, RenderLayer::Opaque, 4);
-    define_simple(kBedrockBlock, "minecraft:bedrock", true, true, RenderLayer::Opaque, 5);
-    define_simple(kGravelBlock, "minecraft:gravel", true, true, RenderLayer::Opaque, 6);
+    define_simple(kStoneBlock, "minecraft:stone", true, true, RenderLayer::Opaque, kTileStone);
+    define_simple(kDirtBlock, "minecraft:dirt", true, true, RenderLayer::Opaque, kTileDirt);
+    define_simple(kSandBlock, "minecraft:sand", true, true, RenderLayer::Opaque, kTileSand);
+    define_simple(kBedrockBlock, "minecraft:bedrock", true, true, RenderLayer::Opaque,
+                  kTileBedrock);
+    define_simple(kGravelBlock, "minecraft:gravel", true, true, RenderLayer::Opaque, kTileGravel);
+
+    BlockDefinition log;
+    log.name = "minecraft:log";
+    // Face order is +X, -X, +Y, -Y, +Z, -Z: the bark on the sides, rings on the ends.
+    log.texture_tiles = {kTileLogSide, kTileLogSide, kTileLogTop,
+                         kTileLogTop,  kTileLogSide, kTileLogSide};
+    define(kLogBlock, log);
 
     BlockDefinition grass;
     grass.name = "minecraft:grass_block";
-    grass.texture_tiles = {7, 7, 0, 2, 7, 7};  // top, bottom, sides
+    grass.texture_tiles = {kTileGrassSide, kTileGrassSide, kTileGrassTop,
+                           kTileDirt,     kTileGrassSide, kTileGrassSide};
     grass.tint_group = 1;
     define(kGrassBlock, grass);
 
@@ -41,7 +49,7 @@ BlockRegistry::BlockRegistry() {
     water.opaque = false;
     water.liquid = true;
     water.layer = RenderLayer::Translucent;
-    water.texture_tiles.fill(8);
+    water.texture_tiles.fill(kTileWater);
     water.tint_group = 2;
     define(kWaterBlock, water);
 
@@ -49,13 +57,13 @@ BlockRegistry::BlockRegistry() {
     leaves.name = "minecraft:leaves";
     leaves.layer = RenderLayer::Cutout;
     leaves.opaque = false;
-    leaves.texture_tiles.fill(9);
+    leaves.texture_tiles.fill(kTileLeaves);
     leaves.tint_group = 1;
     define(kLeavesBlock, leaves);
 
     BlockDefinition glowstone;
     glowstone.name = "minecraft:glowstone";
-    glowstone.texture_tiles.fill(10);
+    glowstone.texture_tiles.fill(kTileGlowstone);
     glowstone.light_emission = 15;
     define(kGlowstoneBlock, glowstone);
 
@@ -64,7 +72,7 @@ BlockRegistry::BlockRegistry() {
     glass.opaque = false;
     glass.layer = RenderLayer::Cutout;
     glass.culls_same_neighbour = true;
-    glass.texture_tiles.fill(11);
+    glass.texture_tiles.fill(kTileGlass);
     define(kGlassBlock, glass);
 }
 

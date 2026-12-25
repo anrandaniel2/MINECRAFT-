@@ -76,6 +76,30 @@ struct BlockDefinition {
     bool shade_faces = true;
 };
 
+// Tile indices into the built-in terrain atlas. The order must match the name list in
+// obsidian/src/assets/texture_atlas.cpp (assets::builtin_tile_names); obsidian_render_tests checks
+// that the two stay in step, because a silent mismatch makes blocks render with another block's
+// texture — grass with stone, dirt with grass — which is exactly what a black-looking world is.
+enum BuiltinAtlasTile : std::int16_t {
+    kTileStone = 0,
+    kTileDirt,
+    kTileGrassTop,
+    kTileGrassSide,
+    kTileSand,
+    kTileWater,
+    kTileLogSide,
+    kTileLogTop,
+    kTileLeaves,
+    kTileGlowstone,
+    kTileGlass,
+    kTileBedrock,
+    kTileGravel,
+    kTileCobblestone,
+    kTilePlanks,
+    kTileSnow,
+    kTileCount
+};
+
 inline constexpr BlockId kAirBlock = 0;
 inline constexpr BlockId kStoneBlock = 1;
 inline constexpr BlockId kDirtBlock = 2;

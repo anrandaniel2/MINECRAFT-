@@ -25,3 +25,11 @@ target_link_libraries(obsidian_tests PRIVATE obsidian_base)
 
 copy_tests(obsidian_world_tests obsidian_world world_tests.cpp)
 target_link_libraries(obsidian_world_tests PRIVATE obsidian_base obsidian_math)
+
+# Renderer contracts that a black screen on a device came from: the atlas/bock tile mapping, the
+# winding the pipelines declare to Vulkan, and the viewport a pass gets when it pins no render area.
+if(TARGET obsidian_render)
+    copy_tests(obsidian_render_tests obsidian_render render_tests.cpp)
+    target_link_libraries(obsidian_render_tests PRIVATE obsidian_gpu obsidian_assets
+        obsidian_world obsidian_base obsidian_math)
+endif()

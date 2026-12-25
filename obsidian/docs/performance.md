@@ -10,13 +10,20 @@ demonstrated here.
 Commands and results (`obsidian` built with GCC 12.2, `-O2 -g`, `RelWithDebInfo`):
 
 ```
-./obsidian --benchmark --benchmark-frames=30 --backend=reference --width=320 --height=180
-  frames=30 avg=77.99ms (12.8 fps) p50=73.26 p95=126.69 p99=153.33 1%low=162.70ms (6.1 fps)
-  world columns=58 draws=669 passes=4 culled=0
+./obsidian --benchmark --frames=30 --backend=reference --width=320 --height=180
+  frames=30 avg=73.65ms (13.6 fps) p50=64.70 p95=137.04 p99=141.45 1%low=141.72ms (7.1 fps)
+  world columns=59 draws=585 passes=3 culled=0
 
-./obsidian --screenshot=/tmp/shot.png --backend=reference --width=800 --height=450
-  frames=90 avg=44.56ms (22.4 fps) p50=25.28 p95=144.51 p99=158.46 min=0.36 max=165.53
+./obsidian --benchmark --frames=30 --backend=reference --width=640 --height=360
+  frames=30 avg=125.55ms (8.0 fps) p50=121.72 p95=245.94 p99=262.78 1%low=269.26ms (3.7 fps)
+  world columns=57 draws=746 passes=3 culled=0
 ```
+
+Column lighting, measured with the same build (`/tmp/light_probe.cpp` in the session notes: one
+generated column, seeded then drained): seeding writes the whole open-sky column and queues 87
+frontier nodes; the drain finishes in a single bounded `process()` call and the whole column
+(generate + seed + propagate) costs 1.9 ms. Before the frontier seeding it was 67.5k nodes and
+28 ms per column, which is why lighting lagged the streamer and meshes were built dark.
 
 The large p95/p99 spread is the CPU rasteriser, not the renderer design: the first frames also pay
 for column generation and mesh uploads. It is reported because a benchmark that hides its tail is

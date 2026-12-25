@@ -64,23 +64,46 @@ OBS_TEST(streaming_installs_columns_with_light) {
           fixture.world.block(math::Vec3i{8, 8, 8}).id == kAirBlock);
 }
 
-OBS_TEST(streaming_light_propagation_stays_pending_until_processed) {
-    StreamerFixture fixture;
-    fixture.streamer.set_view(0, 0, 1);
-    fixture.streamer.drain();
+OBS_TEST(roofed_pockets_are_queued_for_propagation_and_the_flood_is_bounded) {
+    // Seeding a column writes its open-sky levels directly and queues only the frontier: the cells
+    // that border something darker. Queueing the whole air volume instead put ~64k nodes per column
+    // through propagation, which the per-tick budget could never drain — meshes were built before
+    // their light arrived and the terrain rendered almost black.
+    BlockRegistry registry;
+    World world{registry};
+    TerrainGenerator generator{20251225};
+    ChunkColumn& column = world.ensure_column(0, 0);
+    generator.populate(column);
+    const std::int32_t surface = world.highest_block(8, 8);
+    const std::int32_t roof = surface + 4;
+    for (std::int32_t x = 4; x < 12; ++x) {
+        for (std::int32_t z = 4; z < 12; ++z) {
+            world.set_block(math::Vec3i{x, roof, z}, BlockState{kStoneBlock, 0});
+        }
+    }
 
-    // Seeding queues work rather than flooding inside the frame that installed the column.
-    CHECK(fixture.world.light().pending_nodes() > 0);
-    CHECK_EQ(fixture.world.light().nodes_processed(), 0u);
-    // Each call is bounded, so draining takes several; the tick budget in the client relies on it.
+    world.light().initialize_column(world, column);
+
+    // Open sky is written by the seeding itself, not by a flood.
+    CHECK_EQ(world.sky_light(math::Vec3i{8, kMaxWorldY, 8}), 15);
+    // A cell under the roof is shaded until propagation carries light in from the roof's edge.
+    const math::Vec3i pocket{8, roof - 1, 8};
+    CHECK_EQ(world.sky_light(pocket), 0);
+    CHECK(world.light().pending_nodes() > 0);
+    CHECK(world.light().pending_nodes() < 4096);
+
+    // A single bounded call may only visit as many nodes as it was given.
+    const std::uint64_t before = world.light().nodes_processed();
+    world.light().process(world, 1);
+    CHECK(world.light().nodes_processed() - before <= 1u);
+
     std::uint32_t calls = 0;
-    while (fixture.world.light().pending_nodes() > 0 && calls < 4096) {
-        fixture.world.light().process(fixture.world, 2048);
+    while (world.light().pending_nodes() > 0 && calls < 4096) {
+        world.light().process(world, 1u << 12);
         ++calls;
     }
-    CHECK(calls > 1);
-    CHECK_EQ(fixture.world.light().pending_nodes(), 0u);
-    CHECK(fixture.world.light().nodes_processed() > 0);
+    CHECK_EQ(world.light().pending_nodes(), 0u);
+    CHECK(world.sky_light(pocket) > 0);
 }
 
 OBS_TEST(populate_writes_only_the_column_it_is_given) {

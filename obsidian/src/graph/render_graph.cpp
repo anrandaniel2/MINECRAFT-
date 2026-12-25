@@ -491,7 +491,10 @@ base::Status RenderGraph::execute(gpu::Device& device) {
         gpu::PassDesc desc;
         desc.name = pass->info.name;
         desc.color_attachments = pass->info.color_attachments;
-        desc.render_area.extent = device.caps().max_swapchain_extent;  // backend clamps to surface
+        // The backend fills in the viewport and scissor from its own surface extent when the area
+        // is empty. Passing a concrete extent here (the old code passed the maximum swapchain
+        // extent) made every pass viewport 16384 pixels wide, which put all geometry outside the
+        // framebuffer: the reference backend then produced nothing but the clear colour.
         if (pass->info.has_depth_attachment) {
             desc.depth_attachment = pass->info.depth_attachment;
         }

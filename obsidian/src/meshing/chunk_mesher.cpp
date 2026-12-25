@@ -234,7 +234,9 @@ void ChunkMesher::emit_face(const world::World& world, const world::ChunkColumn&
         vertices.push_back(vertex);
     }
 
-    // Clockwise winding from outside for the (+X, -X, ...) corner order above.
+    // Winding for the (+X, -X, ...) corner order above. A face seen from outside comes out
+    // counter-clockwise in the framebuffer's y-down coordinates: that is the front side both
+    // backends cull against, so flipping this order swaps front and back for every block.
     indices.push_back(vertex_base + 0);
     indices.push_back(vertex_base + 1);
     indices.push_back(vertex_base + 2);
