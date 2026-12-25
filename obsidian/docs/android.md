@@ -91,6 +91,12 @@ obsidian --screenshot=/tmp/shot.png --backend=reference --width=640 --height=360
    a column costs about 2 ms and drains in one bounded call. `LightEngine::take_dirty_columns()` also
    lets the renderer remesh what late light touched instead of leaving those sections dark.
 
+Because a device can crash for reasons a tombstone explains better than a guess, the headless
+client is also run under sanitizers after a change like this: a 90-frame reference capture built with
+`-fsanitize=address,undefined` is clean (no ASan, UBSan or leak report), and a 30-frame streaming
+benchmark built with `-fsanitize=thread` reports no races across the streamer, the light queue and the
+renderer. Those runs exercise the same code the device executes; they do not exercise Vulkan.
+
 Two smaller faults surfaced while chasing the above: the block registry's atlas tile indices did not
 match `assets::builtin_tile_names()` (grass drew with stone, dirt with grass —
 `obsidian_render_tests/builtin_blocks_use_their_own_textures` and
