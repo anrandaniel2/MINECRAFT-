@@ -1,5 +1,5 @@
 @if(PACKED_TERRAIN)
-import render::terrain_tables::{terrain_word, terrain_length};
+import render::terrain_tables::{terrain_word_unchecked, terrain_length};
 
 
 struct MaterialGpu {
@@ -26,7 +26,7 @@ fn materials(index: u32) -> MaterialGpu {
     @if(PACKED_TERRAIN) {
         if (index >= materials_length()) { var empty: MaterialGpu; return empty; }
         let base = index * MATERIAL_RECORD_WORDS;
-        return MaterialGpu(terrain_word(3u, base + 0u), terrain_word(3u, base + 1u), terrain_word(3u, base + 2u), terrain_word(3u, base + 3u), terrain_word(3u, base + 4u), terrain_word(3u, base + 5u), terrain_word(3u, base + 6u), terrain_word(3u, base + 7u), terrain_word(3u, base + 8u), terrain_word(3u, base + 9u));
+        return MaterialGpu(terrain_word_unchecked(3u, base + 0u), terrain_word_unchecked(3u, base + 1u), terrain_word_unchecked(3u, base + 2u), terrain_word_unchecked(3u, base + 3u), terrain_word_unchecked(3u, base + 4u), terrain_word_unchecked(3u, base + 5u), terrain_word_unchecked(3u, base + 6u), terrain_word_unchecked(3u, base + 7u), terrain_word_unchecked(3u, base + 8u), terrain_word_unchecked(3u, base + 9u));
     }
 }
 
