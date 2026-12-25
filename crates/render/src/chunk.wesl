@@ -640,10 +640,20 @@ fn sample_material_texture_ref(
 }
 
 fn distance_fog_amount(world_position: vec3<f32>) -> f32 {
-    let distance_to_camera = distance(world_position, view.world_position);
+    let start = atmosphere.fog_color_start.w;
+    let end = atmosphere.fog_end_time.x;
+    let to_camera = world_position - view.world_position;
+    let distance_squared = dot(to_camera, to_camera);
+    // Fragments inside the near edge or past the far edge have the exact end
+    // amounts; only the graded band between them needs the root and division.
+    if (start >= 0.0 && distance_squared <= start * start) {
+        return 0.0;
+    }
+    if (end > start && distance_squared >= end * end) {
+        return 1.0;
+    }
     return clamp(
-        (distance_to_camera - atmosphere.fog_color_start.w)
-            / max(atmosphere.fog_end_time.x - atmosphere.fog_color_start.w, 0.0001),
+        (sqrt(distance_squared) - start) / max(end - start, 0.0001),
         0.0,
         1.0,
     );

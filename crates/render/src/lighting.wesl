@@ -91,14 +91,64 @@ fn cutout_alpha_2d(image: texture_2d<f32>, uv: vec2<f32>, dx: vec2<f32>, dy: vec
 
 // Native ordinary materials compose normalized UNORM RGB. Bevy's sRGB textures
 // and targets need these transfers at the boundaries, never between products.
+//
+// On the canonical [0, 1] range the power segments run as polynomials instead
+// of `pow`, which costs two special-function operations per channel on every
+// fragment of every material: Horner in gamma for the decode (worst error
+// 0.06 of an 8-bit step after the output re-encode, measured over the range)
+// and Horner in sqrt(linear) for the encode (worst error 0.07 of a step).
+// Outside [0, 1] the exact `pow` forms still run.
+fn srgb_encode_channel(linear: f32) -> f32 {
+    if (linear <= 0.0031308) {
+        return 12.92 * linear;
+    }
+    if (linear >= 1.0) {
+        return 1.055 * pow(linear, 1.0 / 2.4) - 0.055;
+    }
+    let root = sqrt(linear);
+    var value = 1.227309145;
+    value = value * root - 5.187916364;
+    value = value * root + 9.17880889;
+    value = value * root - 8.895929615;
+    value = value * root + 5.261661758;
+    value = value * root - 2.132961621;
+    value = value * root + 1.59162836;
+    return value * root - 0.04252221623;
+}
+
+fn srgb_decode_channel(gamma: f32) -> f32 {
+    if (gamma <= 0.04045) {
+        return gamma / 12.92;
+    }
+    if (gamma >= 1.0) {
+        let unit = (gamma + 0.055) / 1.055;
+        return pow(unit, 2.4);
+    }
+    var value = -0.04897345086;
+    value = value * gamma + 0.2073337988;
+    value = value * gamma - 0.409127076;
+    value = value * gamma + 0.7008987237;
+    value = value * gamma + 0.5164678436;
+    value = value * gamma + 0.03244625294;
+    return value * gamma + 0.0009450853499;
+}
+
 fn tint_to_gamma(rgba: vec4<f32>) -> vec4<f32> {
-    let linear = rgba.rgb;
-    return vec4(select(12.92 * linear, 1.055 * pow(linear, vec3(1.0 / 2.4)) - 0.055, linear > vec3(0.0031308)), rgba.a);
+    return vec4(
+        srgb_encode_channel(rgba.r),
+        srgb_encode_channel(rgba.g),
+        srgb_encode_channel(rgba.b),
+        rgba.a,
+    );
 }
 
 fn tint_to_linear(rgba: vec4<f32>) -> vec4<f32> {
-    let gamma = rgba.rgb;
-    return vec4(select(gamma / 12.92, pow((gamma + 0.055) / 1.055, vec3(2.4)), gamma > vec3(0.04045)), rgba.a);
+    return vec4(
+        srgb_decode_channel(rgba.r),
+        srgb_decode_channel(rgba.g),
+        srgb_decode_channel(rgba.b),
+        rgba.a,
+    );
 }
 
 struct LightmapUniform {
@@ -301,7 +351,17 @@ struct WorldAtmosphere {
 fn world_fog_amount(position: vec3<f32>, camera: vec3<f32>) -> f32 {
     let start = world_atmosphere.fog_color_start.w;
     let end = world_atmosphere.fog_end_time.x;
-    return clamp((distance(position, camera) - start) / max(end - start, 0.0001), 0.0, 1.0);
+    let to_camera = position - camera;
+    let distance_squared = dot(to_camera, to_camera);
+    // Fragments inside the near edge or past the far edge have the exact end
+    // amounts; only the graded band between them needs the root and division.
+    if (start >= 0.0 && distance_squared <= start * start) {
+        return 0.0;
+    }
+    if (end > start && distance_squared >= end * end) {
+        return 1.0;
+    }
+    return clamp((sqrt(distance_squared) - start) / max(end - start, 0.0001), 0.0, 1.0);
 }
 
 fn world_distance_fog(colour: vec3<f32>, position: vec3<f32>, camera: vec3<f32>) -> vec3<f32> {

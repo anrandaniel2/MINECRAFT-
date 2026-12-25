@@ -924,6 +924,15 @@ fn unpack_indices(storage: &PalettedStorage, indices: &mut Vec<u16>) -> bool {
     true
 }
 
+/// Palette index of `linear` in `words` packed at the constant width `BITS`.
+fn packed_index_at<const BITS: u8>(words: &[u32], linear: usize) -> Option<usize> {
+    let values_per_word = 32 / usize::from(BITS);
+    let word = *words.get(linear / values_per_word)?;
+    let shift = (linear % values_per_word) * usize::from(BITS);
+    let mask = (1_u32 << BITS) - 1;
+    Some(((word >> shift) & mask) as usize)
+}
+
 /// Palette index of one voxel in `storage`, `None` outside the section or past its words;
 /// the same answer [`PalettedStorage::runtime_id`] looks its palette value up with.
 pub(crate) fn packed_palette_index(
@@ -940,12 +949,27 @@ pub(crate) fn packed_palette_index(
     }
 
     let linear = (x << 8) | (z << 4) | y;
-    let bits = usize::from(storage.bits_per_index());
-    let values_per_word = 32 / bits;
-    let word = *storage.packed_words().get(linear / values_per_word)?;
-    let shift = (linear % values_per_word) * bits;
-    let mask = (1_u32 << storage.bits_per_index()) - 1;
-    Some(((word >> shift) & mask) as usize)
+    // Supported widths pack a whole number of values per word; dispatching on
+    // the constant width replaces the runtime division and remainder with a
+    // multiply-high and a shift. AO and shade queries call this per halo cell.
+    match storage.bits_per_index() {
+        1 => packed_index_at::<1>(storage.packed_words(), linear),
+        2 => packed_index_at::<2>(storage.packed_words(), linear),
+        3 => packed_index_at::<3>(storage.packed_words(), linear),
+        4 => packed_index_at::<4>(storage.packed_words(), linear),
+        5 => packed_index_at::<5>(storage.packed_words(), linear),
+        6 => packed_index_at::<6>(storage.packed_words(), linear),
+        8 => packed_index_at::<8>(storage.packed_words(), linear),
+        16 => packed_index_at::<16>(storage.packed_words(), linear),
+        bits => {
+            let bits = usize::from(bits);
+            let values_per_word = 32 / bits;
+            let word = *storage.packed_words().get(linear / values_per_word)?;
+            let shift = (linear % values_per_word) * bits;
+            let mask = (1_u32 << bits) - 1;
+            Some(((word >> shift) & mask) as usize)
+        }
+    }
 }
 
 const fn block_face(face: Face) -> BlockFace {

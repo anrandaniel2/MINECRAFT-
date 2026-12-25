@@ -316,13 +316,27 @@ impl PalettedStorage {
         if self.bits_per_index == 0 {
             return Some(0);
         }
-
-        let bits = usize::from(self.bits_per_index);
-        let values_per_word = 32 / bits;
-        let word = *self.words.get(linear / values_per_word)?;
-        let shift = (linear % values_per_word) * bits;
-        let mask = (1_u32 << self.bits_per_index) - 1;
-        Some(((word >> shift) & mask) as usize)
+        // Supported widths pack a whole number of values per word; dispatching
+        // on the constant width replaces the runtime division and remainder
+        // with a multiply-high and a shift.
+        match self.bits_per_index {
+            1 => packed_index_at::<1>(&self.words, linear),
+            2 => packed_index_at::<2>(&self.words, linear),
+            3 => packed_index_at::<3>(&self.words, linear),
+            4 => packed_index_at::<4>(&self.words, linear),
+            5 => packed_index_at::<5>(&self.words, linear),
+            6 => packed_index_at::<6>(&self.words, linear),
+            8 => packed_index_at::<8>(&self.words, linear),
+            16 => packed_index_at::<16>(&self.words, linear),
+            bits => {
+                let bits = usize::from(bits);
+                let values_per_word = 32 / bits;
+                let word = *self.words.get(linear / values_per_word)?;
+                let shift = (linear % values_per_word) * bits;
+                let mask = (1_u32 << self.bits_per_index) - 1;
+                Some(((word >> shift) & mask) as usize)
+            }
+        }
     }
 
     pub(crate) fn zero_indices_at_or_above(&mut self, palette_len: usize) {
@@ -595,17 +609,48 @@ fn bits_for_palette_len(palette_len: usize) -> u8 {
         .expect("16-bit palettes cover every sub-chunk block")
 }
 
+/// Palette index of `linear` in `words` packed at the constant width `BITS`.
+fn packed_index_at<const BITS: u8>(words: &[u32], linear: usize) -> Option<usize> {
+    let values_per_word = 32 / usize::from(BITS);
+    let word = *words.get(linear / values_per_word)?;
+    let shift = (linear % values_per_word) * usize::from(BITS);
+    let mask = (1_u32 << BITS) - 1;
+    Some(((word >> shift) & mask) as usize)
+}
+
+/// Writes `index` for `linear` in `words` packed at the constant width `BITS`.
+fn write_palette_index_at<const BITS: u8>(words: &mut [u32], linear: usize, index: usize) {
+    let values_per_word = 32 / usize::from(BITS);
+    let word = &mut words[linear / values_per_word];
+    let shift = (linear % values_per_word) * usize::from(BITS);
+    let mask = ((1_u32 << BITS) - 1) << shift;
+    *word = (*word & !mask) | (((index as u32) << shift) & mask);
+}
+
 fn write_palette_index(words: &mut [u32], bits_per_index: u8, linear: usize, index: usize) {
     if bits_per_index == 0 {
         debug_assert_eq!(index, 0);
         return;
     }
-    let bits = usize::from(bits_per_index);
-    let values_per_word = 32 / bits;
-    let word = &mut words[linear / values_per_word];
-    let shift = (linear % values_per_word) * bits;
-    let mask = ((1_u32 << bits_per_index) - 1) << shift;
-    *word = (*word & !mask) | (((index as u32) << shift) & mask);
+    // Constant-width dispatch, as in `physical_index`.
+    match bits_per_index {
+        1 => write_palette_index_at::<1>(words, linear, index),
+        2 => write_palette_index_at::<2>(words, linear, index),
+        3 => write_palette_index_at::<3>(words, linear, index),
+        4 => write_palette_index_at::<4>(words, linear, index),
+        5 => write_palette_index_at::<5>(words, linear, index),
+        6 => write_palette_index_at::<6>(words, linear, index),
+        8 => write_palette_index_at::<8>(words, linear, index),
+        16 => write_palette_index_at::<16>(words, linear, index),
+        _ => {
+            let bits = usize::from(bits_per_index);
+            let values_per_word = 32 / bits;
+            let word = &mut words[linear / values_per_word];
+            let shift = (linear % values_per_word) * bits;
+            let mask = ((1_u32 << bits_per_index) - 1) << shift;
+            *word = (*word & !mask) | (((index as u32) << shift) & mask);
+        }
+    }
 }
 
 #[cfg(test)]
