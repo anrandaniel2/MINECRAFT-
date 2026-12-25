@@ -927,7 +927,7 @@ jobs:
             for f in /tmp/probe/*.log; do
               echo "## $(basename "$f" .log)"
               echo '```text'
-              grep -n -E "^error|warning:|-->|panicked at|test result:|FAILED" "$f" | head -c 9000
+              sed -r "s/\x1B\[[0-9;]*[mK]//g" "$f" | grep -n -E "^error|^warning:|-->|panicked at|test result:|FAILED" | head -c 12000
               echo
               echo '```'
             done

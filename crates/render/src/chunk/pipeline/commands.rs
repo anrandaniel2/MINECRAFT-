@@ -128,6 +128,7 @@ pub(in crate::chunk) fn reserve_indirect_commands(
 /// for exactly these commands; returns the bytes written or a failed-generation error. Shaders
 /// see each command's base vertex and first instance only through its offsets: DX12 leaves both
 /// out of the index builtins of indirect draws.
+#[cfg(test)]
 pub(in crate::chunk) fn upload_indirect_commands_if_changed(
     arena: &mut ChunkGpuArena,
     render_device: &RenderDevice,
