@@ -3,6 +3,7 @@
 import copy
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -69,6 +70,24 @@ class ContractTests(unittest.TestCase):
         row["value"] = ""
         with self.assertRaises(ValueError):
             declarations(manifest)
+
+    def test_cpp_contract_retains_wire_values_and_tagged_targets(self):
+        """The C++ client sees the same generated wire constants and enum spellings."""
+        generated = declarations(self.manifest)[ROOT / "obsidian/include/obsidian/bridge/contract.hpp"]
+        self.assertIn("KIND_HANDOFF = 3", generated)
+        self.assertIn('case ConnectTargetKind::Gathering: return "gathering"sv', generated)
+        self.assertIn('case ConnectStage::Idle: return ""sv', generated)
+        self.assertIn('std::vector<CinnabarCosmeticSlot> slots', generated)
+
+    def test_native_start_game_and_protocol_match_the_pinned_codec(self):
+        """Native handoff checks cannot drift from the vendored packet ID or target protocol."""
+        target = json.loads((ROOT / "assets/bedrock-target.json").read_text(encoding="utf-8"))
+        codec = (ROOT / "crates/protocol/vendor" / target["codec_crate"] / "src/packets.rs").read_text(encoding="utf-8")
+        packet = re.search(r"\bStartGame\s*=\s*(\d+)", codec)
+        self.assertIsNotNone(packet)
+        rows = {row["rust_name"]: row for row in self.manifest["constants"]}
+        self.assertEqual(int(packet.group(1)), constant_value(rows["START_GAME_PACKET_ID"], ROOT, {}))
+        self.assertEqual(target["wire_protocol"], constant_value(rows["WIRE_PROTOCOL"], ROOT, {}))
 
     def test_wire_values_remain_bounded(self):
         """Reject zero frame limits, port overflow, and signed error overflow."""

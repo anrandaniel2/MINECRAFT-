@@ -8,6 +8,10 @@ on:
     paths:
       - packaging/android/**
       - packaging/icons/**
+      - obsidian/**
+      - CMakeLists.txt
+      - tools/bridgegen/**
+      - crates/bridge/data/contract.json
       - .github/workflows/android.yml
       - .github/workflows/package.yml
   schedule:
@@ -63,5 +67,71 @@ jobs:
         with:
           name: cinnabar-android-arm64
           path: target/android/*-arm64-v8a.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  obsidian:
+    name: Cross-compile Obsidian and Java host
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install the pinned Android SDK and NDK
+        run: |
+          pin() { python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' packaging/android/runtime.json "$1"; }
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "platforms;android-$(pin target_sdk)" "build-tools;$(pin build_tools)" "ndk;$(pin ndk)" >/dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$(pin ndk)" >> "$GITHUB_ENV"
+          echo "ANDROID_TARGET=$(pin target_sdk)" >> "$GITHUB_ENV"
+          echo "ANDROID_MIN=$(pin min_sdk)" >> "$GITHUB_ENV"
+      - name: Install native build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends cmake ninja-build
+      - name: Build the arm64 JNI library
+        run: |
+          toolchain="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64"
+          cmake -S . -B build-obsidian-android -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM="android-$ANDROID_MIN" -DANDROID_STL=c++_shared \
+            -DCMAKE_BUILD_TYPE=Release -DOBSIDIAN_BUILD_APP=OFF -DOBSIDIAN_BUILD_TESTS=OFF \
+            -DVulkan_INCLUDE_DIR="$toolchain/sysroot/usr/include" \
+            -DVulkan_LIBRARY="$toolchain/sysroot/usr/lib/aarch64-linux-android/$ANDROID_MIN/libvulkan.so"
+          cmake --build build-obsidian-android --target obsidian_android -j 4
+      - name: Compile the opt-in Java host
+        run: |
+          here="$GITHUB_WORKSPACE/packaging/android"
+          pin() { python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$here/runtime.json" "$1"; }
+          client_library=$(python3 -c 'import sys,tomllib; print(tomllib.load(open(sys.argv[1],"rb"))["package"]["name"].replace("-","_"))' "$here/client/Cargo.toml")
+          product=$(sed -n '/macro_rules! product_name/,/^}/s/^[[:space:]]*"\([^"]*\)"$/\1/p' crates/launcher/src/lib.rs | head -n 1)
+          version=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' Cargo.toml | head -n 1)
+          IFS=. read -r major minor patch <<<"$version"
+          version_code=$((major * 1000000 + minor * 1000 + patch))
+          profileable=false obsidian_enabled=true
+          source "$here/render-template.sh"
+          mkdir -p build-obsidian-java/classes
+          for source in "$here"/*.java; do render "$source" "build-obsidian-java/$(basename "$source")"; done
+          javac --release 8 -nowarn -classpath "$ANDROID_HOME/platforms/android-$ANDROID_TARGET/android.jar" \
+            -d build-obsidian-java/classes build-obsidian-java/*.java
+          javap -s -classpath build-obsidian-java/classes obsidian.Obsidian > build-obsidian-java/jni.txt
+          "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm" -D \
+            build-obsidian-android/obsidian/libobsidian_android.so > build-obsidian-java/symbols.txt
+          for method in nativeAssets nativeSurface nativeDraw nativeDestroy nativeTouch; do
+            grep -F "$method" build-obsidian-java/jni.txt
+            grep -F "Java_obsidian_Obsidian_$method" build-obsidian-java/symbols.txt
+          done
+          grep -F '(Landroid/view/Surface;II)Ljava/lang/String;' build-obsidian-java/jni.txt
+      - name: Build the standalone Obsidian APK
+        run: bash packaging/android/build-obsidian-apk.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: obsidian-android-arm64
+          path: reports/obsidian/Obsidian-*-arm64-v8a.apk
           if-no-files-found: error
           retention-days: 14

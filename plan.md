@@ -42,6 +42,10 @@ acceptance evidence; the [workspace map](docs/architecture/workspace.md) explain
      hardware qualification.
 3. Verify complete session and input paths across supported platforms.
 4. Simplify existing subsystem ownership without adding unnecessary crates or adapter layers.
+5. Project OBSIDIAN is an opt-in C++20 Vulkan prototype; Rust remains default. The native bridge,
+   world and simulation foundations and headless OreUI home are implemented. Open: native gameplay
+   joins and in-world rendering, Rust/native visual parity, real-window and Android device acceptance,
+   and mobile 90+ FPS (120+ where supported). See [native build and checks](obsidian/README.md).
 
 **The unchecked boxes below are acceptance requirements, not absent features.** Inherited criteria
 have not been fully audited against current code: check the implementation and later evidence before

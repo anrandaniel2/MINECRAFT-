@@ -6,6 +6,13 @@ under the ignored `.local/assets/block-data/` directory, and the verified
 download cache stays in the ignored sibling `.local/assets/block-data.downloads/`
 directory. This notice is checked in and is not rewritten by the acquisition script.
 
+## Obsidian native image and font helpers
+
+The experimental C++ renderer vendors `stb_image.h`, `stb_image_write.h` and `stb_truetype.h`
+from [nothings/stb](https://github.com/nothings/stb), revision
+`21866938dc8288aec83f31bb02e655a0d3847cd7`, under the MIT or public-domain option.
+The upstream license is retained in `obsidian/third_party/stb-LICENSE`.
+
 ## Android dedicated-server runtime
 
 Experimental Android builds package [Box64](https://github.com/ptitSeb/box64), copyright (c) 2020 ptitSeb,

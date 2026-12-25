@@ -55,6 +55,13 @@ Android CI workflow builds a test APK for pull requests that change `packaging/a
 release workflow, every six hours and on manual runs, and attaches it to the run. Each run uses its own key, so
 uninstall an earlier build (which clears its data) before installing a newer one.
 
+## Experimental native Vulkan host
+
+Rust remains the default. Set `CINNABAR_ANDROID_OBSIDIAN=true` when building to select the
+C++ home-screen host; it reuses the existing setup and artwork. Surface failures fall back to Rust.
+It is not yet a playable replacement. See [Project OBSIDIAN](../obsidian/README.md) for build,
+bridge, screenshot and device-acceptance limits.
+
 ## Profile an optimized APK
 
 For native CPU attribution on Android 10+, build an opt-in release APK that permits local

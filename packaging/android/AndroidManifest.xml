@@ -32,6 +32,13 @@
             </intent-filter>
         </activity>
         <activity
+            android:name=".ObsidianActivity"
+            android:enabled="@OBSIDIAN_ENABLED@"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|keyboard|keyboardHidden|screenSize|smallestScreenSize|screenLayout|uiMode|density|navigation" />
+        <activity
             android:name=".CinnabarActivity"
             android:windowSoftInputMode="adjustNothing"
             android:exported="false"

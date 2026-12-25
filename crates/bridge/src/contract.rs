@@ -29,6 +29,9 @@ pub const KIND_TRANSFER: u8 = 5;
 /// Terminal core disconnect message.
 pub const KIND_DISCONNECT: u8 = 6;
 
+/// Bedrock packet ending startup; checked against the vendored codec.
+pub const START_GAME_PACKET_ID: u32 = 11;
+
 /// Archive bytes in one resource-pack data frame.
 pub const PACK_CHUNK_BYTES: usize = 4194304;
 
@@ -109,6 +112,9 @@ pub const RELAY_EVENT_ERROR: &str = "error";
 
 /// Game version reported by the client.
 pub const GAME_VERSION: &str = "1.26.70";
+
+/// Bedrock wire protocol reported by the client.
+pub const WIRE_PROTOCOL: u32 = 2259;
 
 /// Dedicated server version used by integration fixtures.
 pub const BDS_VERSION: &str = "1.26.70.3";

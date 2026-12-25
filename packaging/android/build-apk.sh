@@ -8,6 +8,7 @@
 # target, cargo-ndk, Go, a JDK, zip and librsvg or ImageMagick for the launcher icon.
 # CINNABAR_ANDROID_PROFILE picks the Cargo profile (release).
 # CINNABAR_ANDROID_PROFILEABLE=true permits shell profiling and retains native debug symbols.
+# CINNABAR_ANDROID_OBSIDIAN=true builds and opts into the experimental native C++ Vulkan host.
 # Signing uses CINNABAR_ANDROID_KEYSTORE and CINNABAR_ANDROID_KEY_ALIAS with passwords in
 # CINNABAR_ANDROID_STORE_PASSWORD and CINNABAR_ANDROID_KEY_PASSWORD, else a generated test key.
 set -euo pipefail
@@ -24,6 +25,7 @@ pin() {
 abi=arm64-v8a
 triple=aarch64-linux-android
 profile="${CINNABAR_ANDROID_PROFILE:-release}"
+obsidian_enabled="${CINNABAR_ANDROID_OBSIDIAN:-false}"
 # shellcheck source=profiling.sh
 source "$here/profiling.sh"
 configure_android_profiling
@@ -67,6 +69,17 @@ install -m 0755 "$rust_out/assetc" "$libs/$(pin compiler_library)"
 install -m 0755 "$rust_out/$worker" "$libs/$(pin shaderpack_worker_library)"
 install -m 0644 "$toolchain/sysroot/usr/lib/$triple/libc++_shared.so" "$libs/libc++_shared.so"
 
+if [[ "$obsidian_enabled" == true ]]; then
+    cmake -S "$repo_root" -B "$out/obsidian" -G Ninja \
+        -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
+        -DANDROID_ABI="$abi" -DANDROID_PLATFORM="android-$min_sdk" -DANDROID_STL=c++_shared \
+        -DCMAKE_BUILD_TYPE=Release -DOBSIDIAN_BUILD_APP=OFF -DOBSIDIAN_BUILD_TESTS=OFF \
+        -DVulkan_INCLUDE_DIR="$toolchain/sysroot/usr/include" \
+        -DVulkan_LIBRARY="$toolchain/sysroot/usr/lib/$triple/$min_sdk/libvulkan.so"
+    cmake --build "$out/obsidian" --target obsidian_android -j "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
+    install -m 0755 "$out/obsidian/obsidian/libobsidian_android.so" "$libs/libobsidian_android.so"
+fi
+
 # shellcheck source=build-go-helpers.sh
 source "$here/build-go-helpers.sh"
 build_go_helpers
@@ -78,6 +91,18 @@ build_box64
 # The desktop resource root, minus the kit's compiler: setup links it from the native libraries.
 stage_resources "$stage/assets/resources" "$libs/$(pin compiler_library)"
 rm -rf "$stage/assets/resources/prep-kit/bin"
+if [[ "$obsidian_enabled" == true ]]; then
+    native_assets="$stage/assets/resources/obsidian"
+    mkdir -p "$native_assets/branding" "$native_assets/panorama" "$native_assets/fonts" \
+        "$native_assets/oreui-icons/button_primary" "$native_assets/oreui-icons/button_secondary" \
+        "$native_assets/oreui-icons/button_neutral" "$native_assets/oreui-icons/button_destructive"
+    install -m 0644 "$repo_root/assets/branding/title.png" "$native_assets/branding/title.png"
+    install -m 0644 "$repo_root"/assets/panorama/panorama_*.jpg "$native_assets/panorama/"
+    install -m 0644 "$repo_root/assets/fonts/CinnanglesSeven.ttf" "$repo_root/assets/fonts/CinnanglesTen.ttf" "$native_assets/fonts/"
+    for role in primary secondary neutral destructive; do
+        install -m 0644 "$repo_root/assets/oreui-icons/button_$role/pressable_elevated_${role}_default.png" "$native_assets/oreui-icons/button_$role/"
+    done
+fi
 
 # shellcheck source=render-template.sh
 source "$here/render-template.sh"

@@ -21,6 +21,8 @@ const (
 	SessionKindTransfer = 5
 	// SessionKindDisconnect: Terminal core disconnect message.
 	SessionKindDisconnect = 6
+	// StartGamePacketID: Bedrock packet ending startup; checked against the vendored codec.
+	StartGamePacketID = 11
 	// SessionPackChunkBytes: Archive bytes in one resource-pack data frame.
 	SessionPackChunkBytes = 4194304
 	// LatencyTraceEnv: Names the directory both processes write packet latency traces to; unset disables tracing.
@@ -75,6 +77,8 @@ const (
 	RelayEventError = "error"
 	// GameVersion: Game version reported by the client.
 	GameVersion = "1.26.70"
+	// WireProtocol: Bedrock wire protocol reported by the client.
+	WireProtocol = 2259
 	// BDSVersion: Dedicated server version used by integration fixtures.
 	BDSVersion = "1.26.70.3"
 	// DefaultBedrockPort: Default port for an addressed Bedrock server.

@@ -1,0 +1,9 @@
+#pragma once
+
+#include <string_view>
+
+namespace obsidian {
+inline constexpr std::string_view kVersion = "@PROJECT_VERSION@";
+inline constexpr std::string_view kCinnabarVersion = "@OBSIDIAN_CINNABAR_VERSION@";
+inline constexpr std::string_view kProductName = "@OBSIDIAN_PRODUCT@";
+}  // namespace obsidian

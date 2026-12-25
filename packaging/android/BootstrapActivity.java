@@ -180,7 +180,11 @@ public final class BootstrapActivity extends Activity {
     private void finishSetup(String error) {
         if (isFinishing() || isDestroyed()) return;
         if (error == null) {
-            startActivity(new Intent(this, CinnabarActivity.class));
+            if (Boolean.parseBoolean("@OBSIDIAN_ENABLED@")) {
+                startActivity(new Intent(this, ObsidianActivity.class));
+            } else {
+                startActivity(new Intent(this, CinnabarActivity.class));
+            }
             finish();
         } else if (error.isEmpty()) {
             finish();

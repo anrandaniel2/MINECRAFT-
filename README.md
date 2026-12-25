@@ -58,6 +58,9 @@ Microsoft device code; the token stays in `.local/auth/`, so never share or comm
 
 On Debian/Ubuntu, install `libwayland-dev` and `libudev-dev` first.
 
+The experimental C++20 Vulkan implementation is separate from the default Rust client; see
+[Project OBSIDIAN](obsidian/README.md) for its build, bridge checks and current limitations.
+
 ### Replays
 
 On desktop, open **Replays** from the main menu and turn on **Background recording**. While you
