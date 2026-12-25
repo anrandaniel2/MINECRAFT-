@@ -46,11 +46,12 @@ base::Result<SpirvModule> parse_spirv(std::string_view name, base::ByteSpan spir
                            module.name + ": unsupported SPIR-V version"};
     }
     module.version = version;
-    // The declared word count must equal the blob size, otherwise the driver refuses the module
-    // with a validation error far from the cause.
-    if (module.words[2] != module.words.size() || module.words[2] < 5) {
+    // Header word 3 is the module's result-id bound: it must be non-zero, otherwise the driver
+    // rejects the module with a validation error raised far from the cause. (Word 2 is the
+    // generator magic, not a word count.)
+    if (module.words.size() < 5 || module.words[3] == 0) {
         return base::Error{base::ErrorCode::ProtocolViolation,
-                           module.name + ": SPIR-V header word count mismatch"};
+                           module.name + ": SPIR-V header has no id bound"};
     }
     module.id = hash_spirv(spirv);
     return module;
@@ -99,7 +100,9 @@ base::Status ShaderLibrary::load_from_directory(const std::string& directory) {
         }
         std::vector<char> bytes{std::istreambuf_iterator<char>{stream},
                                 std::istreambuf_iterator<char>{}};
-        const std::string name = file.filename().string();
+        // Modules are keyed by their stage name ("terrain.vert"); the .spv extension is a file
+        // detail, and the embedded library uses the same keys as kTerrainVertex and friends.
+        const std::string name = file.stem().string();
         if (auto status = load(name, base::ByteSpan{
                                           reinterpret_cast<const base::Byte*>(bytes.data()),
                                           bytes.size()});

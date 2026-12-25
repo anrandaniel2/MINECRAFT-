@@ -1,12 +1,14 @@
 name: Android
 
 # Builds the experimental arm64 APK for Android packaging/release workflow changes, on CI's schedule and on
-# demand, so the Android target keeps compiling. The APK is signed with a throwaway key per run;
+# demand, so the Android target keeps compiling. The APK's client is the C++ client in obsidian/,
+# cross-compiled by the NDK through its own CMake build. The APK is signed with a throwaway key per run;
 # installing a later build means uninstalling first.
 on:
   pull_request:
     paths:
       - packaging/android/**
+      - obsidian/**
       - packaging/icons/**
       - .github/workflows/android.yml
       - .github/workflows/package.yml
@@ -30,6 +32,8 @@ jobs:
       # Parallel codegen without LTO keeps this build affordable; releases use `release`.
       CINNABAR_ANDROID_PROFILE: play
       CARGO_INCREMENTAL: "0"
+      # The APK ships the native C++ client (obsidian/), not the reference Rust client.
+      CINNABAR_ANDROID_CLIENT: obsidian
     steps:
       - uses: actions/checkout@v6
         with:

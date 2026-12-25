@@ -10,10 +10,7 @@
 #include "obsidian/core/app.hpp"
 
 #if defined(__ANDROID__)
-namespace obsidian::platform::android {
-// Implemented in platform/android.cpp; may block while the app runs.
-extern bool paused() noexcept;
-}
+#include "obsidian/platform/android.hpp"
 #endif
 
 namespace {
@@ -26,14 +23,21 @@ int run_client(int argc, char** argv) {
         return 0;
     }
     if (auto status = app.initialize(); !status.ok()) {
-        std::fprintf(stderr, "obsidian: init failed: %s\n",
-                     std::string(status.error().message()).c_str());
+        const std::string message{status.error().message()};
+        std::fprintf(stderr, "obsidian: init failed: %s\n", message.c_str());
+#if defined(__ANDROID__)
+        // Nothing else would replace the startup overlay: the player would watch it forever.
+        obsidian::platform::android::report_failure("Cannot start: " + message);
+#endif
         return 1;
     }
     auto status = app.run();
     if (!status.ok()) {
-        std::fprintf(stderr, "obsidian: run failed: %s\n",
-                     std::string(status.error().message()).c_str());
+        const std::string message{status.error().message()};
+        std::fprintf(stderr, "obsidian: run failed: %s\n", message.c_str());
+#if defined(__ANDROID__)
+        obsidian::platform::android::report_failure("Render loop stopped: " + message);
+#endif
         return 3;
     }
     std::printf("%s\n", app.benchmark_report().c_str());

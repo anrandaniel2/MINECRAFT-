@@ -1,0 +1,55 @@
+# Android APK
+
+The APK ships the C++ client, not the reference Rust client. Everything else in the packaging
+pipeline is the repository's own: `.github/workflows/android.yml` runs
+`packaging/android/build-apk.sh`, which cross-compiles with the NDK version pinned in
+`packaging/android/runtime.json`, renders the Java shell, and signs the result with a throwaway key.
+
+```
+gh workflow run android.yml --ref <branch>      # or push to packaging/android/** / obsidian/**
+gh run download <run-id> -n cinnabar-android-arm64
+```
+
+`CINNABAR_ANDROID_CLIENT` picks the client that becomes the APK's native library: `obsidian` (default)
+or `rust` (the reference crate, kept as a fallback while parity work continues).
+
+## How the C++ client gets into the APK
+
+`obsidian/CMakeLists.txt` builds a **shared library** called `libobsidian.so` on Android instead of an
+executable, because Android only executes packaged native code. Two details make that work:
+
+* `ANativeActivity_onCreate` (in `src/platform/android.cpp`) installs the lifecycle callbacks and
+  starts the engine on its own thread, so `onCreate` returns and the system can deliver the surface.
+* `src/platform/android_jni.cpp` is the Java shell's native half. It registers the natives the
+  activities call and provides the calls they answer.
+
+`packaging/android/build-apk.sh` runs the same CMake build the desktop uses, with the NDK toolchain
+file, `ANDROID_ABI=arm64-v8a`, `ANDROID_STL=c++_shared`, and 16 KB page alignment. Shaders are
+compiled into the binary (`tools/embed_shaders.py`), so the APK needs no shader directory; the
+desktop build still prefers `shaders/spirv/` on disk when it exists.
+
+## Startup path
+
+1. `BootstrapActivity` (Java) unpacks the shipped resources into `filesDir/resources`, then calls the
+   native `prepare(filesDir, nativeLibraryDir, attempt)`.
+2. That native call publishes both directories (`android::set_app_dirs`), so `platform::Paths` no
+   longer guesses a package name, and returns null: the game can start.
+3. `CinnabarActivity` (a `NativeActivity`) loads `libobsidian.so`; the engine waits for the
+   `ANativeWindow`, creates the Vulkan device on it, and reports readiness after its first presented
+   frame via `startupProgress({"kind":"ready"}, generation)`. A failed start calls `startupFailed`,
+   so a failure is readable instead of hidden under the startup overlay.
+4. Per frame the engine drains Android's `AInputQueue` (`android::pump_input`) and folds hardware
+   mouse/keyboard ingress latched by the Java listeners into the same platform event queue.
+
+## What is wired, and what is not
+
+Wired: window and surface lifecycle, pause/resume (the loop idles instead of submitting), rotation
+and resize, embedded shaders, resource root from the setup activity, touch/key/mouse events into the
+platform queue, startup readiness and failure reporting, Vulkan backend selection on a real device
+(`libvulkan.so` is loaded at runtime).
+
+Not wired yet, and therefore not claimed: the Minecraft ownership gate and the asset *download* that
+the reference client's setup step performs (the APK ships the resources instead); the Go core is not
+launched in-process, so login, Realms and multiplayer need the core bridge to be started by the
+platform layer; gameplay touch controls consume the event queue but only the look/stick axes are
+bound; perf numbers on Adreno/Mali are still unmeasured (`docs/performance.md`).

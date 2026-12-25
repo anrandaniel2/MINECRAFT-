@@ -6,6 +6,8 @@
 #
 # Needs ANDROID_HOME holding the SDK packages runtime.json pins, the aarch64-linux-android Rust
 # target, cargo-ndk, Go, a JDK, zip and librsvg or ImageMagick for the launcher icon.
+# CINNABAR_ANDROID_CLIENT picks the client that ships as the APK's native library: `obsidian` (the
+# C++ client in obsidian/, built with the NDK) or `rust` (the reference client crate).
 # CINNABAR_ANDROID_PROFILE picks the Cargo profile (release).
 # CINNABAR_ANDROID_PROFILEABLE=true permits shell profiling and retains native debug symbols.
 # Signing uses CINNABAR_ANDROID_KEYSTORE and CINNABAR_ANDROID_KEY_ALIAS with passwords in
@@ -34,7 +36,6 @@ android_jar="$sdk/platforms/android-$(pin target_sdk)/android.jar"
 min_sdk="$(pin min_sdk)"
 toolchain="$ndk/toolchains/llvm/prebuilt/$(uname -s | tr '[:upper:]' '[:lower:]')-x86_64"
 client_package="$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["package"]["name"])' "$here/client/Cargo.toml")"
-client_library="${client_package//-/_}"
 product="$(sed -n '/macro_rules! product_name/,/^}/s/^[[:space:]]*"\([^"]*\)"$/\1/p' crates/launcher/src/lib.rs | head -n 1)"
 version="$(version_of)"
 IFS=. read -r major minor patch <<<"$version"
@@ -53,7 +54,10 @@ export CINNABAR_BUILD_COMMIT="${CINNABAR_BUILD_COMMIT:-$(git rev-parse HEAD)}"
 # 16 KB pages: Android 15 devices may use them, and every LOAD segment must allow it.
 page_flags='-Wl,-z,max-page-size=16384'
 export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=$page_flags"
-cargo ndk -t "$abi" --platform "$min_sdk" build --profile "$profile" --locked -p "$client_package"
+client_kind="${CINNABAR_ANDROID_CLIENT:-obsidian}"
+if [[ "$client_kind" == rust ]]; then
+    cargo ndk -t "$abi" --platform "$min_sdk" build --profile "$profile" --locked -p "$client_package"
+fi
 cargo ndk -t "$abi" --platform "$min_sdk" build --profile "$profile" --locked -p asset-compiler --bin assetc
 read -r worker worker_package < <(awk '$3 == "SHADERPACK_WORKER" {print $1, $2}' "$runtime_binary_list")
 cargo ndk -t "$abi" --platform "$min_sdk" build --profile "$profile" --locked -p "$worker_package" --bin "$worker"
@@ -62,7 +66,29 @@ target_dir="$(cargo metadata --format-version 1 --no-deps --locked | python3 -c 
 profile_dir="$profile"
 [[ "$profile" != dev ]] || profile_dir=debug
 rust_out="$target_dir/$triple/$profile_dir"
-install -m 0755 "$rust_out/lib$client_library.so" "$libs/lib$client_library.so"
+if [[ "$client_kind" == rust ]]; then
+    client_library="${client_package//-/_}"
+    install -m 0755 "$rust_out/lib$client_library.so" "$libs/lib$client_library.so"
+else
+    # The C++ client: obsidian/ cross-compiled by its own CMake build, which is the same build the
+    # desktop and CI use. Shaders are compiled in, so the APK needs no shader directory.
+    client_library=obsidian
+    cmake="${CMAKE:-cmake}"
+    obsidian_build="$out/obsidian"
+    rm -rf "$obsidian_build"
+    "$cmake" -S "$repo_root/obsidian" -B "$obsidian_build" \
+        -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
+        -DANDROID_ABI="$abi" \
+        -DANDROID_PLATFORM="android-$min_sdk" \
+        -DANDROID_STL=c++_shared \
+        -DOBSIDIAN_ANDROID_APP_ID="$(pin application_id)" \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DOBSIDIAN_BUILD_TESTS=OFF \
+        -DOBSIDIAN_BUILD_TOOLS=OFF \
+        -DOBSIDIAN_WERROR=ON
+    "$cmake" --build "$obsidian_build" --target obsidian --parallel
+    install -m 0755 "$obsidian_build/libobsidian.so" "$libs/libobsidian.so"
+fi
 install -m 0755 "$rust_out/assetc" "$libs/$(pin compiler_library)"
 install -m 0755 "$rust_out/$worker" "$libs/$(pin shaderpack_worker_library)"
 install -m 0644 "$toolchain/sysroot/usr/lib/$triple/libc++_shared.so" "$libs/libc++_shared.so"

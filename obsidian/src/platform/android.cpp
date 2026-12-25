@@ -1,6 +1,9 @@
 #include "obsidian/platform/android.hpp"
 
 #include <atomic>
+#include <chrono>
+#include <string>
+#include <thread>
 
 #include "obsidian/base/log.hpp"
 #include "obsidian/platform/platform.hpp"
@@ -19,6 +22,21 @@ std::atomic<void*> g_window{nullptr};
 std::atomic<std::uint32_t> g_width{0};
 std::atomic<std::uint32_t> g_height{0};
 std::atomic<bool> g_paused{true};
+std::atomic<bool> g_exit{false};
+std::atomic<float> g_motion_x{0.0f};
+std::atomic<float> g_motion_y{0.0f};
+std::atomic<float> g_scroll_x{0.0f};
+std::atomic<float> g_scroll_y{0.0f};
+std::atomic<float> g_cursor_x{0.0f};
+std::atomic<float> g_cursor_y{0.0f};
+std::atomic<std::uint32_t> g_buttons{0};
+std::atomic<int> g_mice{0};
+std::atomic<int> g_keyboards{0};
+std::atomic<bool> g_captured{false};
+
+// Filled by the launcher activity before the game activity starts; see set_app_dirs.
+std::string g_files_dir;
+std::string g_native_library_dir;
 
 void queue_resize(std::uint32_t width, std::uint32_t height) {
     InputEvent event;
@@ -35,8 +53,6 @@ void queue_resize(std::uint32_t width, std::uint32_t height) {
 }
 
 #if defined(__ANDROID__)
-
-int32_t on_input_event(AInputEvent* event);
 
 struct EngineState {
     ANativeActivity* activity = nullptr;
@@ -155,6 +171,27 @@ void on_destroy(ANativeActivity* activity) {
 
 bool window_attached() noexcept { return g_window.load(std::memory_order_acquire) != nullptr; }
 
+void* current_window() noexcept { return g_window.load(std::memory_order_acquire); }
+
+std::uint32_t current_width() noexcept { return g_width.load(std::memory_order_acquire); }
+
+std::uint32_t current_height() noexcept { return g_height.load(std::memory_order_acquire); }
+
+bool wait_for_window(int timeout_ms) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    while (!window_attached()) {
+        if (std::chrono::steady_clock::now() >= deadline) {
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return true;
+}
+
+void request_exit() { g_exit.store(true, std::memory_order_release); }
+
+bool exit_requested() noexcept { return g_exit.load(std::memory_order_acquire); }
+
 void attach_window(void* native_window, std::uint32_t width, std::uint32_t height) {
     g_window.store(native_window, std::memory_order_release);
     g_width.store(width, std::memory_order_release);
@@ -169,9 +206,90 @@ void detach_window() {
 
 bool paused() noexcept { return g_paused.load(std::memory_order_acquire); }
 
+void set_app_dirs(std::string files, std::string native_libraries) {
+    g_files_dir = std::move(files);
+    g_native_library_dir = std::move(native_libraries);
+}
+
+const std::string& files_dir() { return g_files_dir; }
+
+const std::string& native_library_dir() { return g_native_library_dir; }
+
+void latch_mouse_motion(float dx, float dy) {
+    g_motion_x.store(dx, std::memory_order_relaxed);
+    g_motion_y.store(dy, std::memory_order_relaxed);
+}
+
+void latch_mouse_scroll(float vscroll, float hscroll) {
+    g_scroll_y.store(vscroll, std::memory_order_relaxed);
+    g_scroll_x.store(hscroll, std::memory_order_relaxed);
+}
+
+void latch_mouse_button(int mask, bool pressed) {
+    const auto bit = static_cast<std::uint32_t>(mask);
+    if (pressed) {
+        g_buttons.fetch_or(bit, std::memory_order_relaxed);
+    } else {
+        g_buttons.fetch_and(~bit, std::memory_order_relaxed);
+    }
+}
+
+void latch_mouse_cursor(float x, float y) {
+    g_cursor_x.store(x, std::memory_order_relaxed);
+    g_cursor_y.store(y, std::memory_order_relaxed);
+}
+
+void latch_device_counts(int mice, int keyboards) {
+    g_mice.store(mice, std::memory_order_relaxed);
+    g_keyboards.store(keyboards, std::memory_order_relaxed);
+}
+
+void latch_pointer_capture(bool captured) {
+    g_captured.store(captured, std::memory_order_relaxed);
+}
+
+PointerState pointer_state() noexcept {
+    PointerState state;
+    state.motion_x = g_motion_x.load(std::memory_order_relaxed);
+    state.motion_y = g_motion_y.load(std::memory_order_relaxed);
+    state.scroll_x = g_scroll_x.load(std::memory_order_relaxed);
+    state.scroll_y = g_scroll_y.load(std::memory_order_relaxed);
+    state.cursor_x = g_cursor_x.load(std::memory_order_relaxed);
+    state.cursor_y = g_cursor_y.load(std::memory_order_relaxed);
+    state.buttons = g_buttons.load(std::memory_order_relaxed);
+    state.mice = g_mice.load(std::memory_order_relaxed);
+    state.keyboards = g_keyboards.load(std::memory_order_relaxed);
+    state.captured = g_captured.load(std::memory_order_relaxed);
+    return state;
+}
+
 #if defined(__ANDROID__)
 
 bool install_lifecycle() { return true; }
+
+void pump_input() {
+    if (g_engine.activity == nullptr) {
+        return;
+    }
+    AInputQueue* queue = g_engine.activity->inputQueue;
+    if (queue == nullptr) {
+        return;
+    }
+    // A native activity receives nothing unless it drains the queue itself: get, dispatch, finish.
+    AInputEvent* event = nullptr;
+    while (AInputQueue_getEvent(queue, &event) >= 0) {
+        if (event == nullptr) {
+            break;
+        }
+        // A pre-dispatch that claims the event means the system handled it (for example the back
+        // key), so the engine must not consume it a second time.
+        if (AInputQueue_preDispatchEvent(queue, event) != 0) {
+            continue;
+        }
+        (void)translate_android_input(event);
+        AInputQueue_finishEvent(queue, event, 1);
+    }
+}
 
 bool translate_android_input(void* input_event) {
     auto* event = static_cast<AInputEvent*>(input_event);
@@ -223,6 +341,11 @@ bool install_lifecycle() {
 
 bool translate_android_input(void*) { return false; }
 
+void pump_input() {}
+void jni_attach(void*) {}
+void report_ready() {}
+void report_failure(const std::string&) {}
+
 #endif
 
 }  // namespace obsidian::platform::android
@@ -246,8 +369,17 @@ extern "C" void ANativeActivity_onCreate(ANativeActivity* activity, void* saved_
     activity->callbacks->onInputQueueDestroyed =
         obsidian::platform::android::on_input_queue_destroyed;
 
-    char name[] = "obsidian";
-    char* argv[] = {name, nullptr};
-    obsidian_android_main(1, argv);
+    // The Java shell calls into this library (setup, mouse ingress) and the engine calls back into
+    // the activity (startup readiness), so the activity has to be known before either happens.
+    obsidian::platform::android::jni_attach(activity);
+
+    // The engine runs on its own thread: onCreate must return so the system can deliver the
+    // window, input queue and lifecycle callbacks the engine is waiting for.
+    std::thread engine([] {
+        char name[] = "obsidian";
+        char* argv[] = {name, nullptr};
+        obsidian_android_main(1, argv);
+    });
+    engine.detach();
 }
 #endif

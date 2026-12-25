@@ -36,13 +36,17 @@ base::Result<Window> Window::create(const WindowDesc& desc) {
     }
 
 #if defined(__ANDROID__)
-    // The Android backend attaches to the ANativeWindow published by the running NativeActivity;
-    // see android.cpp. Without an activity (unit tests on device) we stay headless.
-    if (!android::attach_window(window.native_window_, window.width_, window.height_)) {
-        window.surface_kind_ = SurfaceKind::None;
+    // The NativeActivity publishes its ANativeWindow from a lifecycle callback that runs after the
+    // engine thread starts, so wait for it rather than assuming it is already there.
+    if (!android::wait_for_window(5000)) {
+        OBS_WARN("platform", "no native window after 5s; running headless until one arrives");
         window.kind_ = PlatformKind::Headless;
+        window.surface_kind_ = SurfaceKind::None;
         return base::Result<Window>{std::move(window)};
     }
+    window.native_window_ = android::current_window();
+    window.width_ = android::current_width();
+    window.height_ = android::current_height();
     window.surface_kind_ = SurfaceKind::AndroidNativeWindow;
     return base::Result<Window>{std::move(window)};
 #else
@@ -91,6 +95,11 @@ Window& Window::operator=(Window&& other) noexcept {
 Window::~Window() = default;
 
 void Window::poll(std::vector<InputEvent>& events) {
+#if defined(__ANDROID__)
+    // Android delivers input through a queue the activity has to drain, and the platform layer
+    // folds pointer ingress from the Java listeners into the same queue.
+    android::pump_input();
+#endif
     // Backends push into the shared queue; see input.cpp. Resize events also update this window so
     // the swapchain follows the surface without a second source of truth.
     const std::size_t drained = drain_events(events);

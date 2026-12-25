@@ -28,6 +28,13 @@ endif()
 if(ANDROID)
     set(OBSIDIAN_BUILD_TESTS OFF CACHE BOOL "" FORCE)
     set(OBSIDIAN_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+    # The swapchain creates its surface from the NativeActivity's ANativeWindow.
+    add_compile_definitions(VK_USE_PLATFORM_ANDROID_KHR=1)
+    # The Java package of the activities, so the JNI natives are registered on the right classes.
+    # packaging/android/build-apk.sh passes the application id from runtime.json.
+    set(OBSIDIAN_ANDROID_APP_ID "app.cinnabar.client" CACHE STRING
+        "Android application id the JNI bridge registers its natives on")
+    string(REPLACE "." "/" OBSIDIAN_ANDROID_JAVA_PREFIX "${OBSIDIAN_ANDROID_APP_ID}")
 endif()
 
 # ---------------------------------------------------------------------------------------------
@@ -61,6 +68,36 @@ target_include_directories(obsidian_vulkan_headers SYSTEM INTERFACE
 include(cmake/ObsidianLibrary.cmake)
 
 # ---------------------------------------------------------------------------------------------
+# Embedded shaders. The Android APK has no shader directory to read at runtime, so the committed
+# SPIR-V is compiled into the binary there; desktop builds still prefer files on disk when they are
+# present, which keeps shader iteration a rebuild-free edit.
+# ---------------------------------------------------------------------------------------------
+set(OBSIDIAN_EMBEDDED_SHADER_DIR ${CMAKE_CURRENT_BINARY_DIR}/generated)
+set(OBSIDIAN_EMBEDDED_SHADER_HEADER
+    ${OBSIDIAN_EMBEDDED_SHADER_DIR}/obsidian_shaders_embedded.hpp)
+set(OBSIDIAN_SPIRV_DIR ${CMAKE_CURRENT_SOURCE_DIR}/shaders/spirv)
+set(OBSIDIAN_EMBED_SHADER_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_shaders.py)
+set(OBSIDIAN_SPIRV_FILES)
+foreach(module terrain.vert terrain.frag entity.vert entity.frag ui.vert ui.frag
+        particle.vert particle.frag sky.vert sky.frag)
+    list(APPEND OBSIDIAN_SPIRV_FILES ${OBSIDIAN_SPIRV_DIR}/${module}.spv)
+endforeach()
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+    add_custom_command(
+        OUTPUT ${OBSIDIAN_EMBEDDED_SHADER_HEADER}
+        COMMAND ${Python3_EXECUTABLE} ${OBSIDIAN_EMBED_SHADER_SCRIPT}
+                ${OBSIDIAN_SPIRV_DIR} ${OBSIDIAN_EMBEDDED_SHADER_HEADER}
+        DEPENDS ${OBSIDIAN_EMBED_SHADER_SCRIPT} ${OBSIDIAN_SPIRV_FILES}
+        COMMENT "Embedding SPIR-V shader modules")
+    add_custom_target(obsidian_embedded_shaders DEPENDS ${OBSIDIAN_EMBEDDED_SHADER_HEADER})
+    set(OBSIDIAN_HAS_EMBEDDED_SHADERS TRUE)
+else()
+    message(STATUS "obsidian: python3 not found; embedded shaders disabled")
+    set(OBSIDIAN_HAS_EMBEDDED_SHADERS FALSE)
+endif()
+
+# ---------------------------------------------------------------------------------------------
 # Modules, bottom-up. A module can only see the targets it lists in DEPS.
 # ---------------------------------------------------------------------------------------------
 obsidian_add_library(base SRCS
@@ -82,6 +119,13 @@ obsidian_add_library(platform SRCS
     src/platform/input.cpp
     src/platform/filesystem.cpp
     DEPS base math)
+
+if(ANDROID AND TARGET obsidian_platform)
+    # The Java shell's native half only exists in an APK build.
+    target_sources(obsidian_platform PRIVATE src/platform/android_jni.cpp)
+    target_compile_definitions(obsidian_platform PRIVATE
+        OBSIDIAN_ANDROID_JAVA_PREFIX="${OBSIDIAN_ANDROID_JAVA_PREFIX}")
+endif()
 
 obsidian_add_library(gpu SRCS
     src/gpu/format.cpp
@@ -175,12 +219,30 @@ obsidian_add_library(game SRCS
     src/core/app.cpp
     DEPS base math platform gpu graph world meshing sim assets render ui net)
 
+if(TARGET obsidian_render AND OBSIDIAN_HAS_EMBEDDED_SHADERS)
+    # The render module owns the shader library, so the generated header belongs to it; every
+    # consumer links the module and inherits the include directories and the define.
+    add_dependencies(obsidian_render obsidian_embedded_shaders)
+    target_include_directories(obsidian_render PUBLIC ${OBSIDIAN_EMBEDDED_SHADER_DIR})
+    target_compile_definitions(obsidian_render PUBLIC OBSIDIAN_HAS_EMBEDDED_SHADERS=1)
+endif()
+
 # ---------------------------------------------------------------------------------------------
 # Client executable. See `obsidian --help`.
 # ---------------------------------------------------------------------------------------------
 if(TARGET obsidian_game)
-    add_executable(obsidian src/main.cpp)
-    target_link_libraries(obsidian PRIVATE obsidian_game obsidian_warnings)
+    if(ANDROID)
+        # Android only executes code from packaged native libraries, so the client is a shared
+        # library whose ANativeActivity_onCreate the system calls (see platform/android.cpp).
+        add_library(obsidian SHARED src/main.cpp)
+        target_link_libraries(obsidian PRIVATE obsidian_game obsidian_warnings android log)
+        set_target_properties(obsidian PROPERTIES OUTPUT_NAME obsidian)
+        # 16 KB page support, which Android 15 devices require.
+        target_link_options(obsidian PRIVATE "-Wl,-z,max-page-size=16384")
+    else()
+        add_executable(obsidian src/main.cpp)
+        target_link_libraries(obsidian PRIVATE obsidian_game obsidian_warnings)
+    endif()
 endif()
 
 if(OBSIDIAN_BUILD_TOOLS AND TARGET obsidian_game)

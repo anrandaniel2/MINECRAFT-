@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <chrono>
 #include <cstdlib>
+#include <thread>
 
 #include "obsidian/base/log.hpp"
 #include "obsidian/base/time.hpp"
@@ -11,6 +13,10 @@
 #include "obsidian/net/login_claims.hpp"
 #include "obsidian/platform/filesystem.hpp"
 #include "obsidian/sim/interaction.hpp"
+
+#if defined(__ANDROID__)
+#include "obsidian/platform/android.hpp"
+#endif
 
 #if OBSIDIAN_HAS_VULKAN && OBSIDIAN_VULKAN_BACKEND
 #include "obsidian/gpu/vulkan/device.hpp"
@@ -148,6 +154,10 @@ void App::load_shaders() {
 base::Status App::create_device() {
     const std::string backend = options_.settings.backend;
     if (backend != "reference") {
+#if defined(__ANDROID__)
+#include "obsidian/platform/android.hpp"
+#endif
+
 #if OBSIDIAN_HAS_VULKAN && OBSIDIAN_VULKAN_BACKEND
         gpu::vulkan::VulkanDeviceOptions vulkan_options;
         vulkan_options.surface.extent = gpu::Extent2D{window_->width(), window_->height()};
@@ -466,11 +476,37 @@ base::Status App::run(std::int32_t max_frames) {
     if (!initialized_) {
         return base::Status{base::ErrorCode::InvalidState, "app not initialised"};
     }
+#if defined(__ANDROID__)
+    surface_extent_ = gpu::Extent2D{window_->width(), window_->height()};
+#endif
     const std::int32_t frame_limit =
         max_frames > 0 ? max_frames
                        : (options_.benchmark ? options_.settings.benchmark_frames : 0);
     double previous = base::monotonic_seconds();
     while (!quit_) {
+#if defined(__ANDROID__)
+        // Android owns the surface lifecycle: while the activity is paused there is no window to
+        // present to, so the loop idles instead of submitting frames.
+        if (platform::android::exit_requested()) {
+            quit_ = true;
+            break;
+        }
+        if (platform::android::paused()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(16));
+            previous = base::monotonic_seconds();
+            continue;
+        }
+        if (platform::android::window_attached()) {
+            const gpu::Extent2D extent{platform::android::current_width(),
+                                       platform::android::current_height()};
+            if (extent.width > 0 && extent.height > 0 && !(extent == surface_extent_)) {
+                surface_extent_ = extent;
+                if (device_) {
+                    (void)device_->resize(extent);
+                }
+            }
+        }
+#endif
         const double now = base::monotonic_seconds();
         const float delta = static_cast<float>(std::min(now - previous, 0.25));
         previous = now;
@@ -538,6 +574,13 @@ base::Status App::run(std::int32_t max_frames) {
         frame_history_.record(frame_ms);
         smoothed_fps_.push(frame_ms > 0.0 ? 1000.0 / frame_ms : 0.0);
         ++frame_number_;
+#if defined(__ANDROID__)
+        if (!ready_reported_ && rendered.ok()) {
+            // The activity's startup overlay covers the surface until the engine has drawn a frame.
+            ready_reported_ = true;
+            platform::android::report_ready();
+        }
+#endif
 
         if (!options_.screenshot_path.empty() && frame_number_ >= kScreenshotWarmupFrames) {
             auto capture = renderer_->capture_frame();

@@ -1,5 +1,9 @@
 #include "obsidian/platform/filesystem.hpp"
 
+#if defined(__ANDROID__)
+#include "obsidian/platform/android.hpp"
+#endif
+
 #include <algorithm>
 #include <cstdlib>
 #include <fstream>
@@ -187,13 +191,15 @@ std::string extension_of(std::string_view path) {
 Paths Paths::resolve() {
     Paths paths;
 #if defined(__ANDROID__)
-    // Internal storage is the only writable location without a permission prompt. Pack assets are
-    // opened through AAssetManager, not through this path.
-    paths.data_dir = "/data/data/dev.obsidian.client/files";
-    paths.config_dir = paths.data_dir;
-    paths.cache_dir = "/data/data/dev.obsidian.client/cache";
-    paths.asset_dir = "/data/data/dev.obsidian.client/assets";
-    paths.log_dir = paths.cache_dir;
+    // The launcher activity unpacks the shipped resources into its files directory and hands that
+    // path to the engine (see android::set_app_dirs), so nothing here guesses the package name.
+    const std::string files =
+        android::files_dir().empty() ? std::string{"/data/local/tmp/obsidian"} : android::files_dir();
+    paths.data_dir = files;
+    paths.config_dir = files;
+    paths.cache_dir = join_path(files, "cache");
+    paths.asset_dir = join_path(files, "resources");
+    paths.log_dir = join_path(files, "logs");
 #else
     const std::string home = home_directory();
     const std::string xdg_data = environment("XDG_DATA_HOME");

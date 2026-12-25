@@ -1,5 +1,9 @@
 #include "obsidian/render/renderer.hpp"
 
+#if defined(OBSIDIAN_HAS_EMBEDDED_SHADERS)
+#include "obsidian_shaders_embedded.hpp"
+#endif
+
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -30,6 +34,13 @@ base::Status Renderer::initialize(const std::string& shader_directory) {
                      shader_directory.c_str());
         }
     }
+#if defined(OBSIDIAN_HAS_EMBEDDED_SHADERS)
+    if (shaders_.size() == 0) {
+        // Shipped builds have no shader directory: the SPIR-V is compiled into the binary.
+        embedded_shaders::load(shaders_);
+        OBS_INFO("render", "using %zu embedded shader modules", shaders_.size());
+    }
+#endif
     OBS_INFO("render", "%zu shader modules available", shaders_.size());
 
     auto pipelines = pipelines_.build(device_, device_.caps().tile_based
