@@ -76,7 +76,7 @@ jobs:
   publish_artifact:
     name: Package APK for workspace delivery
     needs: apk
-    if: needs.apk.result == 'success' && github.event.pull_request.head.repo.fork == false
+    if: needs.apk.result == 'success' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     permissions:
       actions: read
