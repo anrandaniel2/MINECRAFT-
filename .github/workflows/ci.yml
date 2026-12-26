@@ -129,6 +129,9 @@ jobs:
           PY
 
   preflight:
+    permissions:
+      contents: read
+      pull-requests: write
     needs: changes
     if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-latest
@@ -151,7 +154,8 @@ jobs:
         with:
           components: rustfmt
       - name: Check formatting
-        run: cargo fmt --check
+        shell: bash
+        run: cargo fmt --check 2> >(tee /tmp/diag-fmt.log >&2)
       - name: Restore Rust build cache
         uses: ./.github/actions/build-cache
       - name: Plan affected checks
@@ -161,7 +165,8 @@ jobs:
         run: cargo run -p devtool --locked -- ci-plan --base HEAD^1 | tee -a "$GITHUB_OUTPUT"
       - name: Enforce architecture boundaries
         if: ${{ !cancelled() }}
-        run: cargo run -p architecture --locked -- check --root . --policy tools/architecture/policy.toml
+        shell: bash
+        run: cargo run -p architecture --locked -- check --root . --policy tools/architecture/policy.toml 2> >(tee /tmp/diag-arch.log >&2)
       - name: Check the wgpu fork pin is on its release branch
         if: ${{ !cancelled() }}
         env:
@@ -174,6 +179,27 @@ jobs:
         run: python3 .github/scripts/bevy_fork_pin.py Cargo.toml
 
   # Full runs retain every diagnostic and cache writer even when preflight fails.
+      # Temporary while CI logs are unreachable: a failing job reports its own diagnostics.
+      - name: Report diagnostics
+        if: failure()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo "Diagnostics from `${{ github.job }}` at `${{ github.sha }}`."
+            echo '```'
+            for log in /tmp/diag-fmt.log /tmp/diag-arch.log /tmp/diag-build.log /tmp/diag-lint.log /tmp/diag-offby.log; do
+              [ -f "$log" ] || continue
+              echo "== $log =="
+              tail -c 50000 "$log"
+              echo
+            done
+            echo '```'
+          } > /tmp/report.md
+          if [ -z "${{ github.event.pull_request.number }}" ]; then exit 0; fi
+          gh pr comment "${{ github.event.pull_request.number }}" \
+            --repo "${{ github.repository }}" --body-file /tmp/report.md
   verify:
     permissions:
       contents: read
