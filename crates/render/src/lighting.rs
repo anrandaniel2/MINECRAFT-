@@ -36,7 +36,7 @@ struct PointLightUniform {
 /// One channel of the shader's `tint_to_gamma`, evaluated on the host because the point light's
 /// colour is constant for a frame and three `pow` per lit fragment bought nothing.
 fn gamma_channel(linear: f32) -> f32 {
-    if linear > 0.003_130_8 {
+    if linear > 0.0031308 {
         1.055 * linear.powf(1.0 / 2.4) - 0.055
     } else {
         12.92 * linear

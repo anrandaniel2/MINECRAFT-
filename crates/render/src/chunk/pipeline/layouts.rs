@@ -1,7 +1,6 @@
 use crate::chunk::*;
 use crate::device_settings::vertex_storage_buffers;
 
-mod ablation;
 #[cfg(test)]
 mod cutout_contact_tests;
 pub(in crate::chunk) mod descriptors;
@@ -144,16 +143,10 @@ impl Specializer<RenderPipeline> for ChunkPipelineSpecializer {
                 .retain(|definition| definition != &cache_def);
         }
         // Diagnostic feature ablation; empty unless `CINNABAR_TERRAIN_ABLATE` names a feature.
-        let ablated = ablation::defs();
-        if !ablated.is_empty() {
-            descriptor
-                .vertex
-                .shader_defs
-                .extend(ablated.iter().map(|definition| (*definition).into()));
+        for definition in super::ablation::defs() {
+            descriptor.vertex.shader_defs.push((*definition).into());
             if let Some(fragment) = descriptor.fragment.as_mut() {
-                fragment
-                    .shader_defs
-                    .extend(ablated.iter().map(|definition| (*definition).into()));
+                fragment.shader_defs.push((*definition).into());
             }
         }
         descriptor.multisample.count = key.msaa.samples();
