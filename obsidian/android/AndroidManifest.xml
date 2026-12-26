@@ -6,7 +6,7 @@
         android:allowBackup="false"
         android:hasCode="false"
         android:label="@string/app_name"
-        android:theme="@android:style/Theme.Material.NoTitleBar.Fullscreen">
+        android:theme="@style/ObsidianTheme">
         <activity
             android:name="android.app.NativeActivity"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize|uiMode|density"
