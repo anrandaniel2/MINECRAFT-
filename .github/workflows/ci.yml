@@ -189,7 +189,7 @@ jobs:
           {
             echo "Diagnostics from `${{ github.job }}` at `${{ github.sha }}`."
             echo '```'
-            for log in /tmp/diag-fmt.log /tmp/diag-arch.log /tmp/diag-build.log /tmp/diag-lint.log /tmp/diag-offby.log; do
+            for log in /tmp/diag-test.log /tmp/diag-fmt.log /tmp/diag-arch.log /tmp/diag-build.log /tmp/diag-lint.log /tmp/diag-offby.log; do
               [ -f "$log" ] || continue
               echo "== $log =="
               tail -c 50000 "$log"
@@ -391,7 +391,7 @@ jobs:
       - name: Test affected Rust packages
         if: ${{ !cancelled() }}
         shell: bash
-        run: cargo nextest run --workspace -E "$TESTS" --locked --no-fail-fast --no-tests=warn
+        run: cargo nextest run --workspace -E "$TESTS" --locked --no-fail-fast --no-tests=warn > /tmp/diag-test.log 2>&1
       - name: Upload Linux test build timings
         if: ${{ !cancelled() && runner.os == 'Linux' }}
         uses: actions/upload-artifact@v7
