@@ -6,6 +6,8 @@
 #
 # Needs ANDROID_HOME holding the SDK packages runtime.json pins, the aarch64-linux-android Rust
 # target, cargo-ndk, Go, a JDK, zip and librsvg or ImageMagick for the launcher icon.
+# CINNABAR_ANDROID_CLIENT picks the client that ships as the APK's native library: `obsidian` (the
+# C++ client in obsidian/, built with the NDK) or `rust` (the reference client crate).
 # CINNABAR_ANDROID_PROFILE picks the Cargo profile (release).
 # CINNABAR_ANDROID_PROFILEABLE=true permits shell profiling and retains native debug symbols.
 # Signing uses CINNABAR_ANDROID_KEYSTORE and CINNABAR_ANDROID_KEY_ALIAS with passwords in
@@ -21,6 +23,18 @@ pin() {
     python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$here/runtime.json" "$1"
 }
 
+# --client-only builds just the native client library, which is what the fast build check in
+# .github/workflows/obsidian-android.yml runs; it needs the SDK, the NDK and CMake, nothing else.
+client_only=false
+case "${1:-}" in
+    --client-only) client_only=true ;;
+    '') ;;
+    *)
+        echo "usage: $(basename "$0") [--client-only]" >&2
+        exit 2
+        ;;
+esac
+
 abi=arm64-v8a
 triple=aarch64-linux-android
 profile="${CINNABAR_ANDROID_PROFILE:-release}"
@@ -34,7 +48,6 @@ android_jar="$sdk/platforms/android-$(pin target_sdk)/android.jar"
 min_sdk="$(pin min_sdk)"
 toolchain="$ndk/toolchains/llvm/prebuilt/$(uname -s | tr '[:upper:]' '[:lower:]')-x86_64"
 client_package="$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["package"]["name"])' "$here/client/Cargo.toml")"
-client_library="${client_package//-/_}"
 product="$(sed -n '/macro_rules! product_name/,/^}/s/^[[:space:]]*"\([^"]*\)"$/\1/p' crates/launcher/src/lib.rs | head -n 1)"
 version="$(version_of)"
 IFS=. read -r major minor patch <<<"$version"
@@ -42,6 +55,66 @@ version_code=$((major * 1000000 + minor * 1000 + patch))
 [[ -n "$product" ]] || { echo 'cannot read the launcher product name' >&2; exit 1; }
 
 out="$repo_root/target/android"
+
+# Prints a failing build's compiler errors as GitHub annotations: CI logs are not always readable
+# from where a failure is investigated, annotations are.
+report_build_failure() {
+    local log="$1" status="$2" line count=0
+    [[ -f "$log" ]] || return 0
+    while IFS= read -r line; do
+        echo "::error title=client build::$line"
+        count=$((count + 1))
+        (( count < 10 )) || break
+    done < <(grep -E "(^| )error:|CMake Error|undefined reference|cannot find" "$log" | head -n 10)
+    return 0
+}
+
+# build_obsidian_client <libs dir>: cross-compiles obsidian/ with the pinned NDK.
+build_obsidian_client() {
+    local target="$1" cmake build log status
+    cmake="${CMAKE:-cmake}"
+    build="$out/obsidian"
+    log="$out/obsidian-build.log"
+    rm -rf "$build"
+    mkdir -p "$target"
+    set +e
+    {
+        "$cmake" -S "$repo_root/obsidian" -B "$build" \
+            -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI="$abi" \
+            -DANDROID_PLATFORM="android-$min_sdk" \
+            -DANDROID_STL=c++_shared \
+            -DOBSIDIAN_ANDROID_APP_ID="$(pin application_id)" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DOBSIDIAN_BUILD_TESTS=OFF \
+            -DOBSIDIAN_BUILD_TOOLS=OFF \
+            -DOBSIDIAN_WERROR="${CINNABAR_ANDROID_WERROR:-ON}" &&
+            "$cmake" --build "$build" --target obsidian --parallel
+    } >"$log" 2>&1
+    status=$?
+    set -e
+    if (( status != 0 )); then
+        tail -n 40 "$log" >&2
+        report_build_failure "$log" "$status"
+        return "$status"
+    fi
+    # The release build carries no debug info, but strip still drops the static symbol table; the
+    # dynamic symbols the system and the JNI bridge need survive.
+    local strip="$toolchain/bin/llvm-strip"
+    [[ -x "$strip" ]] || strip=$(command -v llvm-strip || true)
+    if [[ -n "$strip" ]]; then
+        "$strip" --strip-unneeded "$build/libobsidian.so"
+    fi
+    install -m 0755 "$build/libobsidian.so" "$target/libobsidian.so"
+}
+
+if [[ "$client_only" == true ]]; then
+    client_dirs="$repo_root/target/android/client-check/lib/$abi"
+    rm -rf "$repo_root/target/android/client-check"
+    build_obsidian_client "$client_dirs"
+    echo "$client_dirs/libobsidian.so"
+    exit 0
+fi
 stage="$out/stage"
 libs="$stage/lib/$abi"
 rm -rf "$stage" "$out/classes" "$out/dex"
@@ -53,7 +126,10 @@ export CINNABAR_BUILD_COMMIT="${CINNABAR_BUILD_COMMIT:-$(git rev-parse HEAD)}"
 # 16 KB pages: Android 15 devices may use them, and every LOAD segment must allow it.
 page_flags='-Wl,-z,max-page-size=16384'
 export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=$page_flags"
-cargo ndk -t "$abi" --platform "$min_sdk" build --profile "$profile" --locked -p "$client_package"
+client_kind="${CINNABAR_ANDROID_CLIENT:-obsidian}"
+if [[ "$client_kind" == rust ]]; then
+    cargo ndk -t "$abi" --platform "$min_sdk" build --profile "$profile" --locked -p "$client_package"
+fi
 cargo ndk -t "$abi" --platform "$min_sdk" build --profile "$profile" --locked -p asset-compiler --bin assetc
 read -r worker worker_package < <(awk '$3 == "SHADERPACK_WORKER" {print $1, $2}' "$runtime_binary_list")
 cargo ndk -t "$abi" --platform "$min_sdk" build --profile "$profile" --locked -p "$worker_package" --bin "$worker"
@@ -62,7 +138,15 @@ target_dir="$(cargo metadata --format-version 1 --no-deps --locked | python3 -c 
 profile_dir="$profile"
 [[ "$profile" != dev ]] || profile_dir=debug
 rust_out="$target_dir/$triple/$profile_dir"
-install -m 0755 "$rust_out/lib$client_library.so" "$libs/lib$client_library.so"
+if [[ "$client_kind" == rust ]]; then
+    client_library="${client_package//-/_}"
+    install -m 0755 "$rust_out/lib$client_library.so" "$libs/lib$client_library.so"
+else
+    # The C++ client: obsidian/ cross-compiled by its own CMake build, which is the same build the
+    # desktop and CI use. Shaders are compiled in, so the APK needs no shader directory.
+    client_library=obsidian
+    build_obsidian_client "$libs"
+fi
 install -m 0755 "$rust_out/assetc" "$libs/$(pin compiler_library)"
 install -m 0755 "$rust_out/$worker" "$libs/$(pin shaderpack_worker_library)"
 install -m 0644 "$toolchain/sysroot/usr/lib/$triple/libc++_shared.so" "$libs/libc++_shared.so"
