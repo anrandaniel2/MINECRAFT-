@@ -36,6 +36,9 @@ struct AppOptions {
     bool benchmark = false;
     // When set, the app renders one frame, writes a PNG and exits.
     std::string screenshot_path;
+    // Longest side the CPU rasteriser draws the world at (0 = the platform default: capped on
+    // Android so the fallback keeps up with the panel, uncapped elsewhere, where it is a test path).
+    std::uint32_t cpu_cap = 0;
     bool headless = true;
 };
 
@@ -133,12 +136,9 @@ private:
 #endif
     // Surface size the device currently renders at; Android changes it on rotation and resize.
     gpu::Extent2D surface_extent_{};
-
-    // Size the device renders at. It differs from surface_extent_ only for the CPU fallback, which
-    // cannot fill a tablet panel per frame; the window is re-geometried to this size and the
-    // compositor scales it up.
-    gpu::Extent2D render_extent_{};
-    [[nodiscard]] gpu::Extent2D render_extent_for(gpu::Extent2D surface) const;
+    // Why the CPU fallback is running, shown on screen for the first seconds and in the log, so a
+    // device report does not need adb to say what the Vulkan driver refused.
+    std::string fallback_reason_;
     // Presents a CPU-rasterised frame into the Android window. No-op for a GPU backend, which
     // presents through its own swapchain, and on builds without a window.
     void present_if_cpu_backend();

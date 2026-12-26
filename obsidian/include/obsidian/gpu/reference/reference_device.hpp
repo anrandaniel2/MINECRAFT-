@@ -17,7 +17,11 @@ namespace obsidian::gpu::reference {
 
 class ReferenceDevice final : public Device {
 public:
-    explicit ReferenceDevice(Extent2D initial_extent = Extent2D{1280, 720});
+    // `max_draw_side` caps the size the world is rasterised at (0 = render at the surface size).
+    // When it caps, the world is scaled up into a surface-sized buffer before the overlay is drawn,
+    // so UI text and buttons are still native resolution on a tablet panel.
+    explicit ReferenceDevice(Extent2D initial_extent = Extent2D{1280, 720},
+                             std::uint32_t max_draw_side = 0);
     ~ReferenceDevice() override;
 
     [[nodiscard]] std::string_view backend_name() const noexcept override { return "reference"; }
@@ -108,9 +112,17 @@ private:
     FrameUniforms frame_uniforms_{};
     bool frame_uniforms_valid_ = false;
 
+    // Sets the world/overlay split from the surface extent and the configured cap.
+    void configure_extents();
+    // Scales the world into the surface-sized buffer once per frame, before overlay geometry.
+    void promote_for_overlay();
+
     FrameContext frame_;
     PassDesc current_pass_;
-    Extent2D extent_;
+    Extent2D extent_;       // surface extent: what begin_frame reports and what the overlay uses
+    Extent2D draw_extent_;  // extent the world is rasterised at
+    std::uint32_t max_draw_side_ = 0;
+    bool promoted_this_frame_ = false;
     bool in_frame_ = false;
     bool in_pass_ = false;
     std::size_t passes_recorded_ = 0;

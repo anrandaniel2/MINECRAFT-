@@ -8,11 +8,14 @@
 #include <cstring>
 #include <string>
 
+#include "obsidian/assets/font.hpp"
 #include "obsidian/assets/texture_atlas.hpp"
 #include "obsidian/gpu/reference/raster.hpp"
 #include "obsidian/gpu/vertex.hpp"
 #include "obsidian/gpu/reference/reference_device.hpp"
 #include "obsidian/render/camera.hpp"
+#include "obsidian/render/draw_list.hpp"
+#include "obsidian/render/ui_renderer.hpp"
 #include "obsidian/world/block.hpp"
 #include "test_harness.hpp"
 
@@ -351,6 +354,179 @@ OBS_TEST(out_of_range_indices_draw_nothing) {
     // The triangle is degenerate (all three vertices coincide), so nothing is lit either way; what
     // matters is that reading index 900 did not walk off the decoded range.
     CHECK_EQ(std::size_t{0}, lit_pixels(pixels.value()));
+}
+
+namespace {
+
+// Frame uniforms and a pipeline for UI geometry: identity view-projection so UiVertex x/y maps
+// straight through the pipeline's pixel-to-clip conversion.
+gpu::PipelineHandle make_ui_pipeline(ReferenceDevice& device) {
+    PipelineDesc desc;
+    desc.name = "test.ui";
+    desc.vertex_layout = VertexLayoutKind::Ui;
+    desc.cull = CullMode::None;
+    desc.depth_test = DepthTest::Disabled;
+    desc.depth_write = false;
+    desc.shade = ShadeModel::Unlit;
+    desc.blend = BlendMode::AlphaBlend;
+    auto pipeline = device.create_pipeline(desc);
+    return pipeline.ok() ? pipeline.value() : gpu::PipelineHandle{};
+}
+
+}  // namespace
+
+// Solid UI quads used to sample whatever texture the previous batch bound, so panels and hotbar
+// cells filled with stretched glyphs from the font atlas. A solid rectangle has to come out as one
+// colour, and text has to still render as text.
+OBS_TEST(solid_ui_quads_do_not_sample_the_font_atlas) {
+    ReferenceDevice device{Extent2D{64, 32}};
+    auto frame = device.begin_frame();
+    CHECK(frame.ok());
+
+    FrameUniforms uniforms{};
+    uniforms.set_view_projection(math::Mat4::identity());
+    BufferDesc uniform_desc;
+    uniform_desc.name = "test.uniforms";
+    uniform_desc.size = sizeof(FrameUniforms);
+    uniform_desc.usage = to_bits(BufferUsage::Uniform);
+    auto uniform_buffer = device.create_buffer(
+        uniform_desc, base::ByteSpan{reinterpret_cast<const std::uint8_t*>(&uniforms),
+                                     sizeof(uniforms)});
+    CHECK(uniform_buffer.ok());
+
+    assets::BitmapFont font = assets::BitmapFont::create_builtin();
+    render::UiRenderer ui{device, font};
+    CHECK(ui.initialize().ok());
+    const gpu::PipelineHandle pipeline = make_ui_pipeline(device);
+    CHECK(pipeline.valid());
+
+    render::DrawList list;
+    list.reference_width = 64.0f;
+    list.reference_height = 32.0f;
+    // One solid rectangle over the whole surface: the colour it names must survive.
+    list.rect(render::Rect2{0.0f, 0.0f, 64.0f, 32.0f}, render::Color::rgba(40, 90, 160, 255));
+
+    PassDesc pass;
+    pass.name = "ui";
+    ColorAttachmentDesc colour;
+    colour.resource = "swapchain";
+    colour.load = LoadOp::Clear;
+    colour.store = StoreOp::Store;
+    colour.clear = ColorClear{0.0f, 0.0f, 0.0f, 1.0f};
+    pass.color_attachments.push_back(colour);
+    CHECK(device.begin_pass(pass).ok());
+    CommandEncoder& encoder = device.encoder();
+    encoder.bind_uniform_buffer(0, uniform_buffer.value(), 0, sizeof(FrameUniforms));
+    DrawPushConstants push{};
+    const math::Mat4 model = math::Mat4::identity();
+    std::memcpy(push.model, model.m, sizeof(push.model));
+    push.tint[0] = push.tint[1] = push.tint[2] = push.tint[3] = 1.0f;
+    encoder.push_constants(&push, sizeof(push));
+    ui.submit(encoder, list, 64.0f, 32.0f, pipeline, pipeline);
+    CHECK(device.end_pass().ok());
+    CHECK(device.end_frame().ok());
+
+    auto pixels = device.read_back_color();
+    CHECK(pixels.ok());
+    CHECK_EQ(std::size_t{64} * 32, lit_pixels(pixels.value()));
+    // Every pixel is the rectangle's colour: no glyph atlas bleeding through.
+    bool uniform_colour = true;
+    for (std::size_t index = 0; index + 3 < pixels.value().size(); index += 4) {
+        if (pixels.value()[index] != 40u || pixels.value()[index + 1] != 90u ||
+            pixels.value()[index + 2] != 160u) {
+            uniform_colour = false;
+            break;
+        }
+    }
+    CHECK(uniform_colour);
+}
+
+// The CPU fallback draws the world small and composites it into a surface-sized buffer before the
+// overlay, so overlay geometry keeps panel resolution. A world-sized quad must therefore end up
+// covering the whole surface once the frame is done.
+OBS_TEST(capped_world_composites_up_to_the_surface) {
+    ReferenceDevice device{Extent2D{64, 32}, 16};
+    auto frame = device.begin_frame();
+    CHECK(frame.ok());
+    CHECK_EQ(64u, frame.value().extent.width);
+    CHECK_EQ(32u, frame.value().extent.height);
+    CHECK_EQ(16u, device.rasterizer().extent().width);
+
+    FrameUniforms uniforms{};
+    uniforms.set_view_projection(math::Mat4::identity());
+    uniforms.lighting[0] = 1.0f;
+    uniforms.lighting[1] = 1.0f;
+    BufferDesc uniform_desc;
+    uniform_desc.name = "test.uniforms";
+    uniform_desc.size = sizeof(FrameUniforms);
+    uniform_desc.usage = to_bits(BufferUsage::Uniform);
+    auto uniform_buffer = device.create_buffer(
+        uniform_desc, base::ByteSpan{reinterpret_cast<const std::uint8_t*>(&uniforms),
+                                     sizeof(uniforms)});
+    CHECK(uniform_buffer.ok());
+
+    TerrainVertex vertices[3];
+    const float corners[3][2] = {{-1.0f, -1.0f}, {3.0f, -1.0f}, {-1.0f, 3.0f}};
+    for (std::size_t index = 0; index < 3; ++index) {
+        vertices[index].x = corners[index][0];
+        vertices[index].y = corners[index][1];
+        vertices[index].z = 0.5f;
+        vertices[index].sky_light = 15;
+        vertices[index].ambient_occlusion = 255;
+    }
+    BufferDesc vertex_desc;
+    vertex_desc.name = "test.vertices";
+    vertex_desc.size = sizeof(vertices);
+    vertex_desc.usage = to_bits(BufferUsage::Vertex);
+    auto vertex_buffer = device.create_buffer(
+        vertex_desc, base::ByteSpan{reinterpret_cast<const std::uint8_t*>(vertices),
+                                    sizeof(vertices)});
+    CHECK(vertex_buffer.ok());
+
+    PipelineDesc world_pipeline_desc;
+    world_pipeline_desc.name = "test.world";
+    world_pipeline_desc.vertex_layout = VertexLayoutKind::Terrain;
+    world_pipeline_desc.cull = CullMode::None;
+    world_pipeline_desc.depth_test = DepthTest::Disabled;
+    world_pipeline_desc.depth_write = false;
+    world_pipeline_desc.shade = ShadeModel::Unlit;
+    auto world_pipeline = device.create_pipeline(world_pipeline_desc);
+    CHECK(world_pipeline.ok());
+
+    PassDesc world_pass;
+    world_pass.name = "world";
+    ColorAttachmentDesc world_colour;
+    world_colour.resource = "swapchain";
+    world_colour.load = LoadOp::Clear;
+    world_colour.store = StoreOp::Store;
+    world_colour.clear = ColorClear{0.0f, 0.0f, 0.0f, 1.0f};
+    world_pass.color_attachments.push_back(world_colour);
+    CHECK(device.begin_pass(world_pass).ok());
+
+    CommandEncoder& encoder = device.encoder();
+    encoder.bind_uniform_buffer(0, uniform_buffer.value(), 0, sizeof(FrameUniforms));
+    encoder.bind_pipeline(world_pipeline.value());
+    encoder.bind_vertex_buffer(vertex_buffer.value());
+    DrawPushConstants push{};
+    const math::Mat4 model = math::Mat4::identity();
+    std::memcpy(push.model, model.m, sizeof(push.model));
+    push.tint[0] = push.tint[1] = push.tint[2] = push.tint[3] = 1.0f;
+    encoder.push_constants(&push, sizeof(push));
+    encoder.draw(3);
+    CHECK(device.end_pass().ok());
+
+    // No UI this frame: the frame still has to complete at the surface size.
+    CHECK(device.end_frame().ok());
+    auto pixels = device.read_back_color();
+    CHECK(pixels.ok());
+    CHECK_EQ(std::size_t{64} * 32 * 4, pixels.value().size());
+    CHECK_EQ(std::size_t{64} * 32, lit_pixels(pixels.value()));
+
+    // And the next frame starts on the world-sized buffer again, not on the composited one.
+    auto next = device.begin_frame();
+    CHECK(next.ok());
+    CHECK_EQ(16u, device.rasterizer().extent().width);
+    CHECK(device.end_frame().ok());
 }
 
 // The CPU fallback cannot fill a tablet panel, so the render size is capped by the longest side.

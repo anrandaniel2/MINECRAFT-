@@ -33,11 +33,14 @@ constexpr float kSpawnX = 8.0f;
 constexpr float kSpawnZ = 8.0f;
 // A frame this slow already blocks Android's input dispatch long enough to be blamed for an ANR.
 constexpr double kSlowFrameWarningMs = 250.0;
+// Longest side the CPU rasteriser draws the world at. A full tablet panel costs about a second per
+// frame, which is exactly the "stopped responding" the device reported; a fraction of it keeps the
+// fallback playable, and the overlay is composited at the surface size on top of the world either
+// way. The reference backend is the CI/golden path on desktop, so it draws at full size there.
 #if defined(__ANDROID__)
-// Longest side the CPU rasteriser renders at on a device. The fallback exists so a broken Vulkan
-// driver still shows something; filling a 2304x1440 panel on the CPU takes seconds per frame, which
-// is exactly the "stopped responding" the device reported.
-constexpr std::uint32_t kCpuFallbackMaxSide = 480;
+constexpr std::uint32_t kCpuCapDefault = 768;
+#else
+constexpr std::uint32_t kCpuCapDefault = 0;
 #endif
 
 #if defined(__ANDROID__)
@@ -75,6 +78,18 @@ void log_sink(const base::LogRecord& record) {
 #endif
 }
 
+// Minecraft's GUI scale: the largest integer that keeps the interface at least 320x240 units, so
+// the HUD and the menus occupy the same fraction of the screen on a phone as on a tablet panel.
+// `settings.ui_scale` multiplies it, so an explicit player preference still applies.
+float gui_scale_for(gpu::Extent2D surface, float preference) {
+    constexpr float kMinWidth = 320.0f;
+    constexpr float kMinHeight = 240.0f;
+    const float width_units = static_cast<float>(surface.width) / kMinWidth;
+    const float height_units = static_cast<float>(surface.height) / kMinHeight;
+    const float automatic = std::clamp(std::floor(std::min(width_units, height_units)), 1.0f, 12.0f);
+    return std::max(1.0f, automatic * std::max(preference, 0.1f));
+}
+
 float tick_alpha(float accumulator) {
     return std::clamp(accumulator / sim::kTickSeconds, 0.0f, 1.0f);
 }
@@ -96,6 +111,7 @@ std::string App::parse_arguments(int argc, char** argv) {
         "  --server=HOST:PORT             join a server through the control channel\n"
         "  --pack=PATH                    resource pack root\n"
         "  --width=N --height=N           surface size\n"
+        "  --cpu-cap=N                   cap the CPU rasteriser's world resolution (0 = default)\n"
         "  --set key=value                any settings key, e.g. --set fov=80\n"
         "  --help\n";
     for (int index = 1; index < argc; ++index) {
@@ -137,6 +153,8 @@ std::string App::parse_arguments(int argc, char** argv) {
             options_.settings.resource_pack_path = value_of("--pack=");
         } else if (argument.rfind("--width=", 0) == 0) {
             options_.window.width = static_cast<std::uint32_t>(std::stoi(value_of("--width=")));
+        } else if (argument.rfind("--cpu-cap=", 0) == 0) {
+            options_.cpu_cap = static_cast<std::uint32_t>(std::stoi(value_of("--cpu-cap=")));
         } else if (argument.rfind("--height=", 0) == 0) {
             options_.window.height = static_cast<std::uint32_t>(std::stoi(value_of("--height=")));
         } else if (argument.rfind("--set=", 0) == 0) {
@@ -229,21 +247,21 @@ base::Status App::create_device() {
             return base::Status{};
         }
         // Loud on purpose: the CPU rasteriser is a fallback for a broken driver, not a way to play.
+        fallback_reason_ = std::string(created.error().message());
         OBS_ERROR("app", "Vulkan unavailable (%s); falling back to the CPU rasteriser",
-                  std::string(created.error().message()).c_str());
+                  fallback_reason_.c_str());
 #else
         OBS_WARN("app", "Vulkan backend not compiled in; using the reference rasteriser");
 #endif
     }
-    // The fallback renders small on purpose: it is here so a broken driver still shows the world,
-    // and a full tablet panel would take seconds per frame (see kCpuFallbackMaxSide).
-    gpu::Extent2D cpu_extent{window_->width(), window_->height()};
-#if defined(__ANDROID__)
-    cpu_extent = gpu::fit_extent(cpu_extent, kCpuFallbackMaxSide);
-#endif
-    device_ = std::make_unique<gpu::reference::ReferenceDevice>(cpu_extent);
-    OBS_INFO("app", "reference device (CPU rasteriser) at %ux%u", cpu_extent.width,
-             cpu_extent.height);
+    // The fallback draws the world small on purpose: it is here so a broken driver still shows the
+    // world, and a full tablet panel costs about a second per frame. The overlay is drawn at the
+    // surface size, so text and buttons stay sharp.
+    const std::uint32_t cpu_cap = options_.cpu_cap != 0u ? options_.cpu_cap : kCpuCapDefault;
+    device_ = std::make_unique<gpu::reference::ReferenceDevice>(
+        gpu::Extent2D{window_->width(), window_->height()}, cpu_cap);
+    OBS_INFO("app", "reference device (CPU rasteriser) at %ux%u surface, world capped at %u",
+             window_->width(), window_->height(), cpu_cap);
     return base::Status{};
 }
 
@@ -282,7 +300,8 @@ base::Status App::initialize() {
         theme.apply_json(*theme_json);
     }
     screens_ = std::make_unique<ui::ScreenRenderer>(*assets_, theme);
-    ui_runtime_.set_ui_scale(options_.settings.ui_scale);
+    ui_runtime_.set_ui_scale(gui_scale_for(gpu::Extent2D{window_->width(), window_->height()},
+                                          options_.settings.ui_scale));
     ui_runtime_.set_screen(ui::ScreenId::Startup);
     // Captures and benchmarks need gameplay, not the menu: start straight into the world.
     if (!options_.screenshot_path.empty() || options_.benchmark) {
@@ -536,16 +555,6 @@ void App::build_scene(render::Scene& scene, float frame_alpha) {
     scene.ui = &screen_output_.draw;
 }
 
-gpu::Extent2D App::render_extent_for(gpu::Extent2D surface) const {
-#if defined(__ANDROID__)
-    if (device_ != nullptr && device_->cpu_color_buffer() != nullptr) {
-        return gpu::fit_extent(surface, kCpuFallbackMaxSide);
-    }
-#endif
-    (void)surface;
-    return surface;
-}
-
 void App::present_if_cpu_backend() {
 #if defined(__ANDROID__)
     const gpu::Device* device = device_.get();
@@ -554,14 +563,14 @@ void App::present_if_cpu_backend() {
     if (pixels == nullptr || pixels->empty()) {
         return;
     }
-    if (!platform::android::present_cpu_frame(pixels->data(), render_extent_.width,
-                                              render_extent_.height)) {
+    if (!platform::android::present_cpu_frame(pixels->data(), surface_extent_.width,
+                                              surface_extent_.height)) {
         // Once per process: a window that refuses every frame would otherwise fill logcat.
         static bool reported = false;
         if (!reported) {
             reported = true;
             OBS_WARN("app", "the CPU fallback could not present %ux%u into the window",
-                     render_extent_.width, render_extent_.height);
+                     surface_extent_.width, surface_extent_.height);
         }
     }
 #endif
@@ -571,17 +580,9 @@ base::Status App::run(std::int32_t max_frames) {
     if (!initialized_) {
         return base::Status{base::ErrorCode::InvalidState, "app not initialised"};
     }
-    // Desktop and headless builds render at the window size; on Android the surface callbacks
+    // Desktop and headless builds present at the window size; on Android the surface callbacks
     // replace this as soon as the system hands the window over.
     surface_extent_ = gpu::Extent2D{window_->width(), window_->height()};
-    render_extent_ = render_extent_for(surface_extent_);
-    if (!(render_extent_ == surface_extent_) && device_ != nullptr) {
-        // Shrink the backing buffer before the first frame, not after: the first frame has to be
-        // cheap enough for the startup overlay to be replaced by a real picture.
-        (void)device_->resize(render_extent_);
-        OBS_INFO("app", "CPU fallback renders %ux%u into a %ux%u surface", render_extent_.width,
-                 render_extent_.height, surface_extent_.width, surface_extent_.height);
-    }
     const std::int32_t frame_limit =
         max_frames > 0 ? max_frames
                        : (options_.benchmark ? options_.settings.benchmark_frames : 0);
@@ -605,14 +606,7 @@ base::Status App::run(std::int32_t max_frames) {
             if (extent.width > 0 && extent.height > 0 && !(extent == surface_extent_)) {
                 surface_extent_ = extent;
                 if (device_) {
-                    const gpu::Extent2D render_extent = render_extent_for(extent);
-                    render_extent_ = render_extent;
-                    (void)device_->resize(render_extent);
-                    if (!(render_extent == extent)) {
-                        OBS_INFO("app", "rendering %ux%u for a %ux%u surface (CPU fallback)",
-                                 render_extent.width, render_extent.height, extent.width,
-                                 extent.height);
-                    }
+                    (void)device_->resize(extent);
                 }
             }
         }
@@ -664,6 +658,9 @@ base::Status App::run(std::int32_t max_frames) {
         }
         pump_network();
 
+        // The GUI scale follows the surface, not the world's raster size: the overlay is always
+        // drawn at surface resolution (see ReferenceDevice::configure_extents).
+        const float gui_scale = gui_scale_for(surface_extent_, options_.settings.ui_scale);
         if (ui_runtime_.active_screen() == ui::ScreenId::Startup) {
             const float progress = std::clamp(
                 static_cast<float>(world_->column_count()) /
@@ -672,16 +669,21 @@ base::Status App::run(std::int32_t max_frames) {
             ui_runtime_.options().loading_progress = progress;
             ui_runtime_.options().width = static_cast<float>(window_->width());
             ui_runtime_.options().height = static_cast<float>(window_->height());
-            ui_runtime_.options().ui_scale = options_.settings.ui_scale;
+            ui_runtime_.options().ui_scale = gui_scale;
             if (progress >= 1.0f) {
                 ui_runtime_.set_screen(ui::ScreenId::Title);
             }
         }
 
         refresh_hud();
+        if (!fallback_reason_.empty() && elapsed_ < 20.0) {
+            // On-screen because a device report has no logcat: this is the line that says which
+            // Vulkan call failed, in the only place a player can read it without a computer.
+            hud_.action_bar = "CPU fallback - Vulkan: " + fallback_reason_.substr(0, 48);
+        }
         ui_runtime_.options().width = static_cast<float>(window_->width());
         ui_runtime_.options().height = static_cast<float>(window_->height());
-        ui_runtime_.options().ui_scale = options_.settings.ui_scale;
+        ui_runtime_.options().ui_scale = gui_scale;
         screen_output_ = screens_->build(ui_runtime_.active_screen(), hud_, ui_runtime_.options());
 
         render::Scene scene;
@@ -701,8 +703,8 @@ base::Status App::run(std::int32_t max_frames) {
             // not carry our log lines, so say it here: logcat then shows which backend and size is
             // struggling instead of only "app stopped responding".
             OBS_WARN("app", "slow frame %.0f ms on %s at %ux%u", frame_ms,
-                     std::string(device_->backend_name()).c_str(), render_extent_.width,
-                     render_extent_.height);
+                     std::string(device_->backend_name()).c_str(), surface_extent_.width,
+                     surface_extent_.height);
         }
         smoothed_fps_.push(frame_ms > 0.0 ? 1000.0 / frame_ms : 0.0);
         ++frame_number_;
@@ -717,10 +719,10 @@ base::Status App::run(std::int32_t max_frames) {
         if (!options_.screenshot_path.empty() && frame_number_ >= kScreenshotWarmupFrames) {
             auto capture = renderer_->capture_frame();
             if (capture) {
-                // The capture is the size the device actually rendered, which is the surface size
-                // on a GPU backend and the capped size on the CPU fallback.
+                // Both backends present at the surface size: the CPU fallback composites its
+                // small world frame up to it before the overlay.
                 auto png = assets::encode_png(assets::Image{
-                    render_extent_.width, render_extent_.height, std::move(capture.value())});
+                    surface_extent_.width, surface_extent_.height, std::move(capture.value())});
                 const auto written = platform::write_binary_file(
                     options_.screenshot_path, png.data(), png.size());
                 OBS_INFO("app", "screenshot %s (%zu bytes)", options_.screenshot_path.c_str(),

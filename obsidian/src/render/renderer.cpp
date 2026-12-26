@@ -112,6 +112,7 @@ base::Status Renderer::initialize(const std::string& shader_directory) {
         sky_vertices_ = sky_buffer.value();
     }
 
+    ui_.set_sprite_atlas(terrain_atlas_, terrain_sampler_);
     auto ui_status = ui_.initialize();
     if (!ui_status.ok()) {
         return ui_status;

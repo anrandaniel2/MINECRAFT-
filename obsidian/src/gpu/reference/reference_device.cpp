@@ -168,6 +168,11 @@ private:
             OBS_ERROR("gpu.reference", "draw without a pipeline");
             return;
         }
+        if (pipeline->desc.vertex_layout == VertexLayoutKind::Ui) {
+            // Overlay geometry: scale the world up first so the UI lands on the surface-sized
+            // buffer at native resolution instead of being drawn small and scaled with the world.
+            device_.promote_for_overlay();
+        }
         const BufferResource* vertices = device_.buffers_.get(device_.bound_vertex_buffer_);
         if (vertices == nullptr) {
             OBS_ERROR("gpu.reference", "draw without a vertex buffer");
@@ -221,7 +226,8 @@ private:
 
 // -------------------------------------------------------------------------------------------
 
-ReferenceDevice::ReferenceDevice(Extent2D initial_extent) : extent_(initial_extent) {
+ReferenceDevice::ReferenceDevice(Extent2D initial_extent, std::uint32_t max_draw_side)
+    : extent_(initial_extent), draw_extent_(initial_extent), max_draw_side_(max_draw_side) {
     caps_.device_name = "Obsidian reference rasteriser";
     caps_.driver_version = "cpu";
     caps_.family = GpuFamily::ImmediateMode;
@@ -235,7 +241,7 @@ ReferenceDevice::ReferenceDevice(Extent2D initial_extent) : extent_(initial_exte
     caps_.memory_budget_bytes = 1024ull * 1024ull * 1024ull;
     caps_.preferred_frames_in_flight = 1;
     caps_.max_swapchain_extent = Extent2D{16384, 16384};
-    rasterizer_.resize(extent_);
+    configure_extents();
     encoder_ = std::make_unique<Encoder>(*this);
     std::fill(std::begin(bound_textures_), std::end(bound_textures_), TextureHandle{});
     std::fill(std::begin(bound_samplers_), std::end(bound_samplers_), SamplerHandle{});
@@ -339,6 +345,28 @@ void ReferenceDevice::set_color_format(Format format) {
     (void)format;
 }
 
+void ReferenceDevice::configure_extents() {
+    extent_.width = std::max(extent_.width, 1u);
+    extent_.height = std::max(extent_.height, 1u);
+    draw_extent_ = max_draw_side_ > 0u ? fit_extent(extent_, max_draw_side_) : extent_;
+    if (draw_extent_ == extent_) {
+        rasterizer_.resize(draw_extent_);
+        return;
+    }
+    rasterizer_.resize(draw_extent_);
+    rasterizer_.enable_display_extent(extent_);
+    OBS_INFO("gpu.reference", "world %ux%u, overlay %ux%u", draw_extent_.width,
+             draw_extent_.height, extent_.width, extent_.height);
+}
+
+void ReferenceDevice::promote_for_overlay() {
+    if (promoted_this_frame_ || !rasterizer_.has_display_extent() || rasterizer_.promoted()) {
+        return;
+    }
+    rasterizer_.promote_to_display();
+    promoted_this_frame_ = true;
+}
+
 base::Result<FrameContext> ReferenceDevice::begin_frame() {
     if (in_frame_) {
         return base::Error{base::ErrorCode::InvalidState, "begin_frame called twice"};
@@ -348,10 +376,12 @@ base::Result<FrameContext> ReferenceDevice::begin_frame() {
     frame_.number += 1;
     frame_.extent = extent_;
     frame_.image_index = 0;
-    // A frame always starts with the colour and depth buffers at their cleared values so a pass
-    // that omits a clear still produces deterministic output.
-    rasterizer_.set_viewport(Rect2D{Offset2D{0, 0}, extent_});
-    rasterizer_.set_scissor(Rect2D{Offset2D{0, 0}, extent_});
+    // A frame always starts with the world buffer: the overlay is composited on top of it once the
+    // UI geometry arrives, so a frame without UI still presents at the surface size.
+    promoted_this_frame_ = false;
+    rasterizer_.reset_promotion();
+    rasterizer_.set_viewport(Rect2D{Offset2D{0, 0}, draw_extent_});
+    rasterizer_.set_scissor(Rect2D{Offset2D{0, 0}, draw_extent_});
     return frame_;
 }
 
@@ -385,8 +415,10 @@ void ReferenceDevice::apply_pass_state() {
             rasterizer_.clear_depth(depth.clear.depth);
         }
     }
-    const Rect2D area = current_pass_.render_area.extent.width == 0 ? Rect2D{Offset2D{0, 0}, extent_}
-                                                                   : current_pass_.render_area;
+    const Extent2D target_extent = rasterizer_.extent();
+    const Rect2D area = current_pass_.render_area.extent.width == 0
+                            ? Rect2D{Offset2D{0, 0}, target_extent}
+                            : current_pass_.render_area;
     rasterizer_.set_viewport(area);
     rasterizer_.set_scissor(area);
 }
@@ -406,13 +438,16 @@ base::Status ReferenceDevice::end_frame() {
     if (!in_frame_) {
         return base::Error{base::ErrorCode::InvalidState, "end_frame without a frame"};
     }
+    // No UI was drawn this frame: the world still has to reach the surface-sized buffer the window
+    // and the capture read from.
+    promote_for_overlay();
     in_frame_ = false;
     return {};
 }
 
 base::Status ReferenceDevice::resize(Extent2D extent) {
     extent_ = extent;
-    rasterizer_.resize(extent);
+    configure_extents();
     return {};
 }
 
@@ -564,8 +599,11 @@ void ReferenceDevice::draw_vertices(VertexLayoutKind layout, base::ByteSpan vert
         }
         case VertexLayoutKind::Ui: {
             const auto* source = reinterpret_cast<const UiVertex*>(vertex_bytes.data());
-            const float width = static_cast<float>(extent_.width == 0 ? 1u : extent_.width);
-            const float height = static_cast<float>(extent_.height == 0 ? 1u : extent_.height);
+            const Extent2D overlay_extent = rasterizer_.extent();
+            const float width =
+                static_cast<float>(overlay_extent.width == 0 ? 1u : overlay_extent.width);
+            const float height =
+                static_cast<float>(overlay_extent.height == 0 ? 1u : overlay_extent.height);
             for (std::size_t index = 0; index < count; ++index) {
                 const UiVertex& vertex = source[first + index];
                 RasterVertex target = shade_ui(vertex);

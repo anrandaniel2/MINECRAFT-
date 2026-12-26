@@ -10,7 +10,6 @@ render::Rect2 centred(float width, float height, float top, const ScreenOptions&
     return render::Rect2{(options.width - width) * 0.5f, top, width, height};
 }
 
-float text_height(float scale) { return 7.0f * scale; }
 
 }  // namespace
 
@@ -31,29 +30,32 @@ const char* to_string(ScreenId id) noexcept {
 ScreenRenderer::ScreenRenderer(const assets::AssetManager& assets, Theme theme)
     : assets_(assets), theme_(std::move(theme)) {}
 
-void ScreenRenderer::draw_button(ScreenOutput& output, const Button& button) {
-    const bool hovered = false;
-    (void)hovered;
+void ScreenRenderer::draw_button(ScreenOutput& output, const Button& button, float ui_scale) {
+    const float ui = std::max(ui_scale, 0.1f);
     const render::Color fill = button.primary ? theme_.accent : theme_.surface_raised;
     const render::Color text_colour = button.primary ? theme_.text_on_accent : theme_.text;
     output.draw.rect(button.rect, fill);
-    output.draw.outline(button.rect, theme_.border, 1.0f);
+    output.draw.outline(button.rect, theme_.border, 1.0f * ui);
     if (!button.enabled) {
         output.draw.rect(button.rect, theme_.background.with_alpha(140));
     }
     if (button.slider >= 0.0f) {
-        const render::Rect2 track{button.rect.x + 8.0f, button.rect.y + button.rect.height * 0.5f - 2.0f,
-                                  button.rect.width - 16.0f, 4.0f};
+        const render::Rect2 track{button.rect.x + 8.0f * ui,
+                                  button.rect.y + button.rect.height * 0.5f - 2.0f * ui,
+                                  button.rect.width - 16.0f * ui, 4.0f * ui};
         output.draw.rect(track, theme_.surface);
         output.draw.rect(render::Rect2{track.x, track.y, track.width * std::clamp(button.slider, 0.0f, 1.0f), track.height},
                          theme_.accent);
     }
     if (button.toggle) {
-        const render::Rect2 switch_rect{button.rect.right() - 34.0f, button.rect.y + 6.0f, 26.0f,
-                                        button.rect.height - 12.0f};
+        const render::Rect2 switch_rect{button.rect.right() - 34.0f * ui,
+                                        button.rect.y + 6.0f * ui, 26.0f * ui,
+                                        button.rect.height - 12.0f * ui};
         output.draw.rect(switch_rect, button.toggled ? theme_.accent : theme_.surface_pressed);
     }
-    const float scale = text_height(1.6f) / 7.0f;
+    // The label used to be drawn at a fixed 1.6 regardless of the GUI scale, so on a tablet every
+    // button was a large rectangle with a few pixels of text in the middle.
+    const float scale = 1.6f * ui;
     const float text_width = static_cast<float>(button.label.size()) * 6.0f * scale;
     output.draw.text(button.rect.x + (button.rect.width - text_width) * 0.5f,
                      button.rect.y + (button.rect.height - 7.0f * scale) * 0.5f, button.label,
@@ -227,10 +229,15 @@ void ScreenRenderer::build_startup(ScreenOutput& output, const ScreenOptions& op
 
 void ScreenRenderer::build_title(ScreenOutput& output, const ScreenOptions& options) {
     output.draw.rect(render::Rect2{0.0f, 0.0f, options.width, options.height}, theme_.background);
-    const float panel_width = 260.0f * options.ui_scale;
-    const render::Rect2 panel{(options.width - panel_width) * 0.5f, options.height * 0.42f,
-                              panel_width, 4.0f * (theme_.button_height + theme_.button_spacing) *
-                                               options.ui_scale};
+    // The panel is sized by the rows it holds and centred in the space under the title: a fixed
+    // fraction of the screen height left it hanging off the bottom of a tablet panel.
+    const float ui = options.ui_scale;
+    const float panel_width = 260.0f * ui;
+    const float row = (theme_.button_height + theme_.button_spacing) * ui;
+    const float panel_height = 3.0f * row + theme_.panel_padding * ui;
+    const float panel_top = options.height * 0.32f;
+    const render::Rect2 panel{(options.width - panel_width) * 0.5f, panel_top, panel_width,
+                              panel_height};
     output.draw.rect(panel, theme_.surface.with_alpha(230));
     float y = panel.y + theme_.panel_padding * options.ui_scale;
     auto add = [&](const char* id, const std::string& label, bool primary, bool enabled) {
@@ -249,7 +256,7 @@ void ScreenRenderer::build_title(ScreenOutput& output, const ScreenOptions& opti
     add("settings", "SETTINGS", false, true);
     add("quit", "QUIT", false, true);
     for (const Button& button : output.buttons) {
-        draw_button(output, button);
+        draw_button(output, button, options.ui_scale);
     }
     const float title_scale = 5.0f * options.ui_scale;
     const float width = 10.0f * 6.0f * title_scale;
@@ -286,7 +293,7 @@ void ScreenRenderer::build_pause(ScreenOutput& output, const ScreenOptions& opti
     add("settings", "SETTINGS");
     add("quit", "SAVE & QUIT");
     for (const Button& button : output.buttons) {
-        draw_button(output, button);
+        draw_button(output, button, options.ui_scale);
     }
 }
 
@@ -350,7 +357,7 @@ void ScreenRenderer::build_inventory(ScreenOutput& output, const HudState& hud,
                                panel.bottom() - 26.0f * options.ui_scale,
                                80.0f * options.ui_scale, 20.0f * options.ui_scale};
     output.buttons.push_back(close);
-    draw_button(output, close);
+    draw_button(output, close, options.ui_scale);
 }
 
 void ScreenRenderer::build_settings(ScreenOutput& output, const ScreenOptions& options) {
@@ -392,7 +399,7 @@ void ScreenRenderer::build_settings(ScreenOutput& output, const ScreenOptions& o
                                     theme_.button_height * options.ui_scale};
         y += (theme_.button_height + theme_.button_spacing) * options.ui_scale;
         output.buttons.push_back(button);
-        draw_button(output, button);
+        draw_button(output, button, options.ui_scale);
     }
     Button back;
     back.id = "back";
@@ -402,7 +409,7 @@ void ScreenRenderer::build_settings(ScreenOutput& output, const ScreenOptions& o
                               panel.bottom() - 34.0f * options.ui_scale,
                               120.0f * options.ui_scale, 24.0f * options.ui_scale};
     output.buttons.push_back(back);
-    draw_button(output, back);
+    draw_button(output, back, options.ui_scale);
 }
 
 void ScreenRenderer::build_chat(ScreenOutput& output, const HudState& hud,
@@ -431,7 +438,7 @@ void ScreenRenderer::build_disconnected(ScreenOutput& output, const ScreenOption
     back.rect = centred(160.0f * options.ui_scale, theme_.button_height * options.ui_scale,
                         options.height * 0.55f, options);
     output.buttons.push_back(back);
-    draw_button(output, back);
+    draw_button(output, back, options.ui_scale);
 }
 
 ScreenOutput ScreenRenderer::build(ScreenId id, const HudState& hud, const ScreenOptions& options) {

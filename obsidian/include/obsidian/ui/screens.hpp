@@ -110,7 +110,9 @@ private:
     void build_settings(ScreenOutput& output, const ScreenOptions& options);
     void build_chat(ScreenOutput& output, const HudState& hud, const ScreenOptions& options);
     void build_disconnected(ScreenOutput& output, const ScreenOptions& options);
-    void draw_button(ScreenOutput& output, const Button& button);
+    // `ui_scale` comes from the screen options: button geometry is authored in unscaled pixels, so
+    // labels and insets have to follow the same scale as the rect they sit in.
+    void draw_button(ScreenOutput& output, const Button& button, float ui_scale);
 
     const assets::AssetManager& assets_;
     Theme theme_;

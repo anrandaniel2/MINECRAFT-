@@ -161,16 +161,98 @@ math::Vec4 blend_pixels(BlendMode mode, const math::Vec4& destination,
     return source;
 }
 
+void Rasterizer::enable_display_extent(Extent2D display_extent) {
+    display_extent_.width = std::max(display_extent.width, 1u);
+    display_extent_.height = std::max(display_extent.height, 1u);
+    display_color_.assign(static_cast<std::size_t>(display_extent_.width) *
+                              static_cast<std::size_t>(display_extent_.height) * 4u,
+                          0u);
+    promoted_ = false;
+}
+
+void Rasterizer::reset_promotion() {
+    if (!promoted_) {
+        return;
+    }
+    // Swap the buffers back: the world draws into the small one next frame and the surface-sized
+    // one is free to be filled by the next composite.
+    color_.swap(display_color_);
+    extent_ = draw_extent_;
+    viewport_ = Rect2D{Offset2D{0, 0}, extent_};
+    scissor_ = viewport_;
+    promoted_ = false;
+}
+
+void Rasterizer::promote_to_display() {
+    if (display_extent_.width == 0u || promoted_) {
+        return;
+    }
+    const std::size_t source_bytes =
+        static_cast<std::size_t>(extent_.width) * static_cast<std::size_t>(extent_.height) * 4u;
+    if (color_.size() < source_bytes) {
+        return;
+    }
+    draw_extent_ = extent_;
+    const std::uint32_t source_width = extent_.width;
+    const std::uint32_t source_height = extent_.height;
+    const std::uint32_t target_width = display_extent_.width;
+    const std::uint32_t target_height = display_extent_.height;
+
+    // Nearest neighbour on rows: expand one source row into a scratch row, then copy it to every
+    // destination row that maps to it. Copying whole rows moves four bytes per target pixel through
+    // memcpy instead of a division and four stores per pixel, which is what keeps a full-panel
+    // composite cheap next to the world itself. Nearest also keeps block edges sharp instead of
+    // smearing them across the upscale.
+    std::vector<std::uint32_t> columns(target_width);
+    for (std::uint32_t x = 0; x < target_width; ++x) {
+        columns[x] = std::min(source_width - 1u, (x * source_width) / target_width);
+    }
+    std::vector<std::uint8_t> row(static_cast<std::size_t>(target_width) * 4u);
+    std::uint32_t expanded_row = source_height;  // no source row expanded yet
+    for (std::uint32_t y = 0; y < target_height; ++y) {
+        const std::uint32_t source_y =
+            std::min(source_height - 1u, (y * source_height) / target_height);
+        if (source_y != expanded_row) {
+            const std::size_t source_base =
+                static_cast<std::size_t>(source_y) * source_width * 4u;
+            for (std::uint32_t x = 0; x < target_width; ++x) {
+                const std::size_t source = source_base + static_cast<std::size_t>(columns[x]) * 4u;
+                std::uint8_t* destination = row.data() + static_cast<std::size_t>(x) * 4u;
+                destination[0] = color_[source];
+                destination[1] = color_[source + 1u];
+                destination[2] = color_[source + 2u];
+                destination[3] = 0xffu;
+            }
+            expanded_row = source_y;
+        }
+        std::memcpy(display_color_.data() + static_cast<std::size_t>(y) * target_width * 4u,
+                    row.data(), row.size());
+    }
+    color_.swap(display_color_);
+    extent_ = display_extent_;
+    viewport_ = Rect2D{Offset2D{0, 0}, extent_};
+    scissor_ = viewport_;
+    // The overlay disables the depth test and the depth buffer stays at the world's size: every
+    // depth access is bounds-checked, so a depth-tested pass after promotion cannot read past it.
+    promoted_ = true;
+}
+
 void Rasterizer::resize(Extent2D extent) {
     extent_.width = std::max(extent.width, 1u);
     extent_.height = std::max(extent.height, 1u);
+    draw_extent_ = extent_;
+    promoted_ = false;
     const std::size_t pixels =
         static_cast<std::size_t>(extent_.width) * static_cast<std::size_t>(extent_.height);
     color_.assign(pixels * 4u, 0u);
+    display_color_.clear();
     depth_.assign(pixels, 0.0f);
-    viewport_.offset = Offset2D{0, 0};
-    viewport_.extent = extent_;
+    viewport_ = Rect2D{Offset2D{0, 0}, extent_};
     scissor_ = viewport_;
+    if (display_extent_.width > 0u) {
+        // Keep the reserved overlay buffer in step with the surface.
+        enable_display_extent(display_extent_);
+    }
 }
 
 void Rasterizer::clear_color(const ColorClear& clear) {
@@ -269,27 +351,28 @@ void Rasterizer::write_fragment(std::int32_t x, std::int32_t y, float depth,
     const std::size_t pixel =
         static_cast<std::size_t>(y) * extent_.width + static_cast<std::size_t>(x);
 
+    const bool has_depth = pixel < depth_.size();
     bool passes = true;
     switch (depth_test_) {
         case DepthTest::Disabled:
             break;
         case DepthTest::Greater:
-            passes = depth > depth_[pixel];
+            passes = !has_depth || depth > depth_[pixel];
             break;
         case DepthTest::GreaterEqual:
-            passes = depth >= depth_[pixel];
+            passes = !has_depth || depth >= depth_[pixel];
             break;
         case DepthTest::Less:
-            passes = depth < depth_[pixel];
+            passes = !has_depth || depth < depth_[pixel];
             break;
         case DepthTest::LessEqual:
-            passes = depth <= depth_[pixel];
+            passes = !has_depth || depth <= depth_[pixel];
             break;
     }
     if (!passes) {
         return;
     }
-    if (depth_write_ && depth_test_ != DepthTest::Disabled) {
+    if (depth_write_ && depth_test_ != DepthTest::Disabled && has_depth) {
         depth_[pixel] = depth;
     }
 

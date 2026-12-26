@@ -55,6 +55,18 @@ public:
     void resize(Extent2D extent);
     [[nodiscard]] Extent2D extent() const noexcept { return extent_; }
 
+    // Two-resolution rendering. The fallback draws the world at a size the CPU can carry and the
+    // overlay (UI, chat, hotbar) at the surface size on top of it: text and buttons stay crisp on a
+    // tablet panel while the terrain is scaled up. `enable_display_extent` reserves the full-size
+    // buffer; `promote_to_display` scales the world into it once and continues drawing there.
+    void enable_display_extent(Extent2D display_extent);
+    void promote_to_display();
+    [[nodiscard]] bool has_display_extent() const noexcept { return display_extent_.width > 0u; }
+    [[nodiscard]] bool promoted() const noexcept { return promoted_; }
+    // Returns the rasteriser to the world-sized buffer at the start of a frame, so the next world
+    // pass draws small again and the overlay is composited once more.
+    void reset_promotion();
+
     void clear_color(const ColorClear& clear);
     void clear_depth(float depth);
 
@@ -92,7 +104,11 @@ private:
     void write_fragment(std::int32_t x, std::int32_t y, float depth, const math::Vec4& color);
 
     Extent2D extent_{1, 1};
+    Extent2D draw_extent_{1, 1};   // size the world is rasterised at while compositing
+    Extent2D display_extent_{0, 0};  // surface size of the overlay; 0 disables compositing
+    bool promoted_ = false;
     std::vector<std::uint8_t> color_;
+    std::vector<std::uint8_t> display_color_;
     std::vector<float> depth_;
     std::vector<RasterVertex> scratch_;
 

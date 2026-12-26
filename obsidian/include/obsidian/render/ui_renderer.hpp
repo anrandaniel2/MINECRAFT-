@@ -30,8 +30,15 @@ class UiRenderer {
 public:
     UiRenderer(gpu::Device& device, const assets::BitmapFont& font);
 
-    // Creates the font texture and the per-frame vertex buffers.
+    // Creates the font texture, the white texture solid quads sample, and the vertex buffers.
     [[nodiscard]] base::Status initialize();
+
+    // Block sprites (hotbar and inventory icons) come from the terrain atlas, which the renderer
+    // owns. Without it those icons sample the font atlas, which is what made them look like glyphs.
+    void set_sprite_atlas(gpu::TextureHandle texture, gpu::SamplerHandle sampler) noexcept {
+        sprite_atlas_ = texture;
+        sprite_sampler_ = sampler;
+    }
 
     // Uploads and records the list. `screen_width`/`screen_height` are in pixels.
     void submit(gpu::CommandEncoder& encoder, const DrawList& list, float screen_width,
@@ -44,11 +51,17 @@ public:
     [[nodiscard]] const DrawList& last_list() const noexcept { return last_list_; }
 
 private:
+    // Which texture a batch samples. Solid quads sample a plain white texel so a rectangle is a
+    // rectangle on every backend, block sprites sample the terrain atlas, text samples the font
+    // atlas. The UI fragment shader always multiplies by the sampled texel, so a solid quad that
+    // sampled the font atlas used to fill whole panels with stretched glyphs.
+    enum class TexturePage : std::uint8_t { White = 0, Sprite = 1, Font = 2 };
+
     struct Batch {
         std::uint32_t first_vertex = 0;
         std::uint32_t vertex_count = 0;
         Rect2 scissor;
-        bool textured = true;
+        TexturePage page = TexturePage::White;
     };
 
     void build_vertices(const DrawList& list, float screen_width, float screen_height);
@@ -58,6 +71,10 @@ private:
     const assets::BitmapFont& font_;
     gpu::TextureHandle font_texture_{};
     gpu::SamplerHandle font_sampler_{};
+    gpu::TextureHandle white_texture_{};
+    gpu::SamplerHandle white_sampler_{};
+    gpu::TextureHandle sprite_atlas_{};
+    gpu::SamplerHandle sprite_sampler_{};
     gpu::BufferHandle vertex_buffer_{};
     std::vector<gpu::UiVertex> vertices_;
     std::vector<Batch> batches_;

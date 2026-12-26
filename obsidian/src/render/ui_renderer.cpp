@@ -48,6 +48,27 @@ base::Status UiRenderer::initialize() {
     if (sampler) {
         font_sampler_ = sampler.value();
     }
+    // A single white texel for solid quads: the UI fragment shader multiplies by the sampled
+    // texel, so binding the font atlas for a rectangle stretched glyphs across whole panels.
+    gpu::TextureDesc white_desc;
+    white_desc.name = "ui.white";
+    white_desc.width = 1;
+    white_desc.height = 1;
+    white_desc.format = gpu::Format::Rgba8Unorm;
+    white_desc.usage = gpu::to_bits(gpu::TextureUsage::Sampled) |
+                       gpu::to_bits(gpu::TextureUsage::TransferDestination);
+    auto white = device_.create_texture(white_desc);
+    if (!white) {
+        return base::Status{white.error()};
+    }
+    white_texture_ = white.value();
+    const std::uint8_t white_texel[4] = {0xffu, 0xffu, 0xffu, 0xffu};
+    auto white_uploaded = device_.upload_texture(
+        white_texture_, base::ByteSpan{white_texel, sizeof(white_texel)});
+    if (!white_uploaded.ok()) {
+        return white_uploaded;
+    }
+    white_sampler_ = font_sampler_;
     OBS_INFO("render", "ui font atlas %ux%u uploaded", atlas.width, atlas.height);
     return base::Status{};
 }
@@ -99,13 +120,18 @@ void UiRenderer::build_vertices(const DrawList& list, float screen_width, float 
     };
 
     for (const DrawCommand& command : list.commands) {
-        const bool textured = command.kind != DrawKind::Solid;
-        if (!has_batch || current.textured != textured || current.scissor.x != list.scissor.x ||
+        TexturePage page = TexturePage::White;
+        if (command.kind == DrawKind::Text) {
+            page = TexturePage::Font;
+        } else if (command.kind == DrawKind::Sprite) {
+            page = TexturePage::Sprite;
+        }
+        if (!has_batch || current.page != page || current.scissor.x != list.scissor.x ||
             current.scissor.y != list.scissor.y) {
             flush();
             current = Batch{};
             current.first_vertex = static_cast<std::uint32_t>(vertices_.size());
-            current.textured = textured;
+            current.page = page;
             current.scissor = list.scissor;
             has_batch = true;
         }
@@ -121,7 +147,11 @@ void UiRenderer::build_vertices(const DrawList& list, float screen_width, float 
         } else {
             float pen_x = command.rect.x;
             const float pen_y = command.rect.y;
-            const float glyph_scale = command.text_scale * scale * 0.5f;
+            // A glyph is 6x8 px with 5x7 of ink, so `text_scale` means "one font pixel is
+            // text_scale screen pixels". Every caller measures text as
+            // `length * 6 * text_scale`, and this used to halve the drawn size, which left labels
+            // tiny in their buttons and titles off-centre against their own centring maths.
+            const float glyph_scale = command.text_scale * scale;
             if (command.shadow) {
                 // OreUI text uses a one-pixel drop shadow at the same scale.
                 float shadow_x = command.rect.x + 1.0f;
@@ -223,10 +253,28 @@ void UiRenderer::submit(gpu::CommandEncoder& encoder, const DrawList& list, floa
             encoder.set_scissor(scissor);
             ++stats_.scissor_changes;
         }
-        encoder.bind_pipeline(batch.textured ? textured_pipeline : solid_pipeline);
         encoder.bind_vertex_buffer(vertex_buffer_);
-        if (batch.textured) {
-            encoder.bind_texture(0, font_texture_, font_sampler_);
+        switch (batch.page) {
+            case TexturePage::Font:
+                encoder.bind_pipeline(textured_pipeline);
+                encoder.bind_texture(0, font_texture_, font_sampler_);
+                break;
+            case TexturePage::Sprite:
+                // Without the block atlas the icons would sample glyphs, which is worse than a
+                // flat tint, so only bind the sprite texture when the renderer supplied it.
+                if (sprite_atlas_.valid()) {
+                    encoder.bind_pipeline(textured_pipeline);
+                    encoder.bind_texture(0, sprite_atlas_, sprite_sampler_);
+                } else {
+                    encoder.bind_pipeline(solid_pipeline);
+                    encoder.bind_texture(0, white_texture_, white_sampler_);
+                }
+                break;
+            case TexturePage::White:
+            default:
+                encoder.bind_pipeline(solid_pipeline);
+                encoder.bind_texture(0, white_texture_, white_sampler_);
+                break;
         }
         encoder.draw(batch.vertex_count, batch.first_vertex);
         ++stats_.draw_calls;
