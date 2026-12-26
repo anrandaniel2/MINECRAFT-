@@ -99,7 +99,7 @@ mod tests {
             let composed = std::panic::catch_unwind(|| {
                 crate::shader_source::composed(include_str!("../../chunk.wesl"), &[definition])
             });
-            assert!(composed.is_ok(), "ablating {name} must compose: {definition}");
+            assert!(composed.is_ok(), "ablation must compose: {name}");
         }
     }
 
