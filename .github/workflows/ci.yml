@@ -151,7 +151,14 @@ jobs:
         with:
           components: rustfmt
       - name: Check formatting
-        run: cargo fmt --check
+        shell: bash
+        run: |
+          status=0
+          cargo fmt --check > /tmp/fmt.log 2>&1 || status=$?
+          if [ $status -ne 0 ]; then
+            head -c 60000 /tmp/fmt.log | while IFS= read -r line; do printf '::error::fmt %s\n' "$line"; done
+          fi
+          exit $status
       - name: Restore Rust build cache
         uses: ./.github/actions/build-cache
       - name: Plan affected checks
@@ -256,7 +263,15 @@ jobs:
       - name: Restore Rust build cache
         uses: ./.github/actions/build-cache
       - name: Check browser crates and JavaScript edges
-        run: cargo run -p devtool --locked -- check-web
+        shell: bash
+        run: |
+          status=0
+          cargo run -p devtool --locked -- check-web > /tmp/web.log 2>&1 || status=$?
+          if [ $status -ne 0 ]; then
+            grep -E '^(error|warning)' /tmp/web.log | head -100 | while IFS= read -r line; do printf '::error::web %s\n' "$line"; done
+            tail -80 /tmp/web.log | while IFS= read -r line; do printf '::error::webtail %s\n' "$line"; done
+          fi
+          exit $status
 
   rust-tests:
     permissions:
