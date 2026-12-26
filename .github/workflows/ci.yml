@@ -155,7 +155,7 @@ jobs:
           components: rustfmt
       - name: Check formatting
         shell: bash
-        run: cargo fmt --check 2> >(tee /tmp/diag-fmt.log >&2)
+        run: cargo fmt --check > /tmp/diag-fmt.log 2>&1
       - name: Restore Rust build cache
         uses: ./.github/actions/build-cache
       - name: Plan affected checks
