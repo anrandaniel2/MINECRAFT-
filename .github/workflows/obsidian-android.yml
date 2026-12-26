@@ -70,38 +70,3 @@ jobs:
           path: target/android/Obsidian-*-arm64-v8a.apk
           if-no-files-found: error
           retention-days: 14
-
-  # One-shot, same-repository delivery helper. It does not execute the PR's build
-  # scripts with write authority and never runs for a fork pull request.
-  publish_artifact:
-    name: Package APK for workspace delivery
-    needs: apk
-    if: needs.apk.result == 'success' && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-24.04
-    permissions:
-      actions: read
-      contents: write
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          persist-credentials: true
-      - name: Download the completed APK inside Actions
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run download "$GITHUB_RUN_ID" --name obsidian-android-arm64 --dir artifact
-      - name: Create an immutable APK-only Git tag
-        run: |
-          set -euo pipefail
-          apks=(artifact/Obsidian-*-arm64-v8a.apk)
-          [[ ${#apks[@]} -eq 1 ]]
-          blob="$(git hash-object -w --no-filters "${apks[0]}")"
-          tree="$(printf '100644 blob %s\tObsidian-0.1.0-arm64-v8a.apk\n' "$blob" | git mktree)"
-          export GIT_AUTHOR_NAME='github-actions[bot]'
-          export GIT_AUTHOR_EMAIL='41898282+github-actions[bot]@users.noreply.github.com'
-          export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME"
-          export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
-          commit="$(printf 'OBSIDIAN Android CI artifact %s\n' "$GITHUB_RUN_ID" | git commit-tree "$tree")"
-          tag="obsidian-android-artifact-$GITHUB_RUN_ID"
-          git push origin "$commit:refs/tags/$tag"
-          echo "Published $tag"
