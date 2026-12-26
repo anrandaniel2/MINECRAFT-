@@ -558,54 +558,39 @@ fn page_size_query_guards(
     }
 }
 
-/// Every cube fragment samples, so textures that fill their page must not pay for a size query.
+/// World fragments derive gradient scales from reference metadata, not texture-size queries.
 #[test]
-fn cube_fragments_query_texture_sizes_only_for_rescaled_references() {
-    use crate::material_shader::gpu_grid_texture_ref;
-    let page_size = assets::TILE_SIZE;
-    for definitions in [
-        &[][..],
-        &["PACKED_TERRAIN"][..],
-        &["TERRAIN_UNITS"][..],
-        &[crate::alpha_coverage::SHADER_DEF][..],
-        &["ENHANCED"][..],
-        &["ENHANCED", crate::alpha_coverage::SHADER_DEF][..],
-        &["ENHANCED_SHADOW"][..],
+fn world_fragments_do_not_query_texture_sizes_for_gradient_scaling() {
+    for source in [
+        include_str!("../../chunk.wesl"),
+        include_str!("../../model.wesl"),
+        include_str!("../../liquid.wesl"),
     ] {
-        let source = crate::shader_source::composed(include_str!("../../chunk.wesl"), definitions);
-        let module = naga::front::wgsl::parse_str(&source).unwrap();
-        for entry in &module.entry_points {
-            if entry.stage != naga::ShaderStage::Fragment {
-                continue;
-            }
-            let label = format!("{definitions:?} {}", entry.name);
-            let mut guards = Vec::new();
-            page_size_query_guards(
-                &module,
-                &entry.function,
-                &entry.function.body,
-                None,
-                &mut guards,
-            );
-            assert!(!guards.is_empty(), "{label} still rescales pack textures");
-            for guard in guards {
-                let mask = guard.unwrap_or_else(|| panic!("{label} always queries a size"));
-                for page in 0..assets::MAX_TEXTURE_PAGES as u32 {
-                    for layer in [0, assets::TEXTURE_LAYER_MASK] {
-                        let reference = assets::TextureRef::new(page, layer).unwrap();
-                        let encode =
-                            |size, grid| gpu_grid_texture_ref(reference, size, page_size, grid);
-                        assert_eq!(encode([page_size; 2], 0) & mask, 0, "{label}");
-                        for rescaled in [
-                            encode([1, page_size], 0),
-                            encode([page_size, assets::MAX_TILE_SIZE], 0),
-                            encode([page_size; 2], 1),
-                            encode([page_size; 2], assets::TERRAIN_QUAD_SHIFT_MASK as u8),
-                        ] {
-                            assert_ne!(rescaled & mask, 0, "{label} {rescaled:#x}");
-                        }
-                    }
+        for definitions in [
+            &[][..],
+            &["PACKED_TERRAIN"][..],
+            &["TERRAIN_UNITS"][..],
+            &[crate::alpha_coverage::SHADER_DEF][..],
+            &["ENHANCED"][..],
+            &["ENHANCED", crate::alpha_coverage::SHADER_DEF][..],
+            &["ENHANCED_SHADOW"][..],
+        ] {
+            let source = crate::shader_source::composed(source, definitions);
+            let module = naga::front::wgsl::parse_str(&source).unwrap();
+            for entry in &module.entry_points {
+                if entry.stage != naga::ShaderStage::Fragment {
+                    continue;
                 }
+                let label = format!("{definitions:?} {}", entry.name);
+                let mut guards = Vec::new();
+                page_size_query_guards(
+                    &module,
+                    &entry.function,
+                    &entry.function.body,
+                    None,
+                    &mut guards,
+                );
+                assert!(guards.is_empty(), "{label} still queries a page size");
             }
         }
     }
@@ -690,9 +675,9 @@ fn cube_reference_pixels(
     )
 }
 
-/// Skipping the size query must address the texels and mips that rescaling by one does.
+/// Page-filling sources retain raw references and sample identically on every page branch.
 #[test]
-fn page_filling_cube_textures_sample_like_explicitly_sized_ones() {
+fn page_filling_cube_textures_sample_like_raw_references() {
     use crate::material_shader::gpu_grid_texture_ref;
     use wgpu::util::DeviceExt;
     let Some(gpu) = crate::gpu_snapshot::Gpu::for_fixture("page-filling cube textures") else {
@@ -740,25 +725,26 @@ fn page_filling_cube_textures_sample_like_explicitly_sized_ones() {
             dimension: Some(wgpu::TextureViewDimension::D2Array),
             ..Default::default()
         });
-    // A page size of zero makes the encoder spell out dimensions that equal the page's.
-    let references = |page_size| -> Vec<_> {
-        (0..assets::MAX_TEXTURE_PAGES as u32)
-            .map(|page| {
-                let reference = assets::TextureRef::new(page, 0).unwrap();
-                gpu_grid_texture_ref(reference, [side; 2], page_size, 0)
-            })
-            .collect()
-    };
-    let (filling, sized) = (references(side), references(0));
-    assert!(
-        filling
-            .iter()
-            .zip(&sized)
-            .all(|(left, right)| left != right)
-    );
+    let encoded: Vec<_> = (0..assets::MAX_TEXTURE_PAGES as u32)
+        .map(|page| {
+            let reference = assets::TextureRef::new(page, 0).unwrap();
+            gpu_grid_texture_ref(reference, [side; 2], side, 0)
+        })
+        .collect();
+    for (page, encoded) in encoded.iter().enumerate() {
+        let reference = assets::TextureRef::new(page as u32, 0).unwrap();
+        assert_eq!(
+            *encoded,
+            reference.raw(),
+            "a page-filling source must retain its raw reference"
+        );
+    }
+    // Every page is bound to this same atlas. Page zero's raw branch is therefore
+    // the expected result for every raw page branch, not another identical array.
+    let raw = vec![assets::TextureRef::new(0, 0).unwrap().raw(); assets::MAX_TEXTURE_PAGES];
     for enhanced in [false, true] {
-        let actual = cube_reference_pixels(&gpu, &atlas, enhanced, &filling);
-        let expected = cube_reference_pixels(&gpu, &atlas, enhanced, &sized);
+        let actual = cube_reference_pixels(&gpu, &atlas, enhanced, &encoded);
+        let expected = cube_reference_pixels(&gpu, &atlas, enhanced, &raw);
         let pixels = actual.as_chunks::<4>().0;
         assert!(
             pixels.iter().any(|pixel| pixel != &pixels[0]),

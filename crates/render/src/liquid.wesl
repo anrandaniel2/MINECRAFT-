@@ -322,54 +322,44 @@ fn vertex_for_record(record_index: u32, vertex_index: u32) -> VertexOutput {
 fn sample_texture_ref(texture_ref: u32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
     let layer = texture_layer(texture_ref);
     let page = texture_page(texture_ref);
+    let coordinate = uv * texture_uv_scale(texture_ref);
+    let scale = texture_gradient_scale(texture_ref);
     @if(ENHANCED)
     if (page == 0u) {
-        let scale = texture_gradient_scale(texture_ref, textureDimensions(block_textures_page_0, 0));
-        return textureSampleGrad(block_textures_page_0, block_sampler, uv * texture_uv_scale(texture_ref), layer, dx * scale, dy * scale);
+        return textureSampleGrad(block_textures_page_0, block_sampler, coordinate, layer, dx * scale, dy * scale);
     }
     @if(ENHANCED)
     if (page == 1u) {
-        let scale = texture_gradient_scale(texture_ref, textureDimensions(block_textures_page_1, 0));
-        return textureSampleGrad(block_textures_page_1, block_sampler, uv * texture_uv_scale(texture_ref), layer, dx * scale, dy * scale);
+        return textureSampleGrad(block_textures_page_1, block_sampler, coordinate, layer, dx * scale, dy * scale);
     }
     @if(ENHANCED)
     if (page == 2u) {
-        let scale = texture_gradient_scale(texture_ref, textureDimensions(block_textures_page_2, 0));
-        return textureSampleGrad(block_textures_page_2, block_sampler, uv * texture_uv_scale(texture_ref), layer, dx * scale, dy * scale);
+        return textureSampleGrad(block_textures_page_2, block_sampler, coordinate, layer, dx * scale, dy * scale);
     }
     @if(ENHANCED)
     if (page == 3u) {
-        let scale = texture_gradient_scale(texture_ref, textureDimensions(block_textures_page_3, 0));
-        return textureSampleGrad(block_textures_page_3, block_sampler, uv * texture_uv_scale(texture_ref), layer, dx * scale, dy * scale);
+        return textureSampleGrad(block_textures_page_3, block_sampler, coordinate, layer, dx * scale, dy * scale);
     }
     @if(ENHANCED)
-    let scale = texture_gradient_scale(texture_ref, textureDimensions(block_textures_page_4, 0));
-    @if(ENHANCED)
-    return textureSampleGrad(block_textures_page_4, block_sampler, uv * texture_uv_scale(texture_ref), layer, dx * scale, dy * scale);
+    return textureSampleGrad(block_textures_page_4, block_sampler, coordinate, layer, dx * scale, dy * scale);
     @if(!ENHANCED)
     if (page == 0u) {
-        let scale = texture_gradient_scale(texture_ref, textureDimensions(terrain_gamma_page_0, 0));
-        return textureSampleGrad(terrain_gamma_page_0, block_sampler, uv * texture_uv_scale(texture_ref), layer, dx * scale, dy * scale);
+        return textureSampleGrad(terrain_gamma_page_0, block_sampler, coordinate, layer, dx * scale, dy * scale);
     }
     @if(!ENHANCED)
     if (page == 1u) {
-        let scale = texture_gradient_scale(texture_ref, textureDimensions(terrain_gamma_page_1, 0));
-        return textureSampleGrad(terrain_gamma_page_1, block_sampler, uv * texture_uv_scale(texture_ref), layer, dx * scale, dy * scale);
+        return textureSampleGrad(terrain_gamma_page_1, block_sampler, coordinate, layer, dx * scale, dy * scale);
     }
     @if(!ENHANCED)
     if (page == 2u) {
-        let scale = texture_gradient_scale(texture_ref, textureDimensions(terrain_gamma_page_2, 0));
-        return textureSampleGrad(terrain_gamma_page_2, block_sampler, uv * texture_uv_scale(texture_ref), layer, dx * scale, dy * scale);
+        return textureSampleGrad(terrain_gamma_page_2, block_sampler, coordinate, layer, dx * scale, dy * scale);
     }
     @if(!ENHANCED)
     if (page == 3u) {
-        let scale = texture_gradient_scale(texture_ref, textureDimensions(terrain_gamma_page_3, 0));
-        return textureSampleGrad(terrain_gamma_page_3, block_sampler, uv * texture_uv_scale(texture_ref), layer, dx * scale, dy * scale);
+        return textureSampleGrad(terrain_gamma_page_3, block_sampler, coordinate, layer, dx * scale, dy * scale);
     }
     @if(!ENHANCED)
-    let scale = texture_gradient_scale(texture_ref, textureDimensions(terrain_gamma_page_4, 0));
-    @if(!ENHANCED)
-    return textureSampleGrad(terrain_gamma_page_4, block_sampler, uv * texture_uv_scale(texture_ref), layer, dx * scale, dy * scale);
+    return textureSampleGrad(terrain_gamma_page_4, block_sampler, coordinate, layer, dx * scale, dy * scale);
 }
 
 fn apply_distance_fog(colour: vec3<f32>, world_position: vec3<f32>) -> vec3<f32> {

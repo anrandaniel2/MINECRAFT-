@@ -131,37 +131,13 @@ fn texture_cube_uv(reference: u32, uv: vec2<f32>) -> vec2<f32> {
     return select(uv, fract(uv), scale < 1.0) * scale;
 }
 
-// Array-layer expansion must not change the exposed rectangle's minification scale.
-fn texture_gradient_scale(reference: u32, page_dimensions: vec2<u32>) -> vec2<f32> {
-    let encoded = vec2((reference >> GPU_TEXTURE_WIDTH_SHIFT) & GPU_TEXTURE_SIZE_EXPONENT_MASK,
-        (reference >> GPU_TEXTURE_HEIGHT_SHIFT) & GPU_TEXTURE_SIZE_EXPONENT_MASK);
-    let dimensions = select(vec2(1u) << (max(encoded, vec2(1u)) - vec2(1u)),
-        page_dimensions, encoded == vec2(0u));
-    return vec2<f32>(dimensions) / vec2<f32>(page_dimensions) * texture_uv_scale(reference);
-}
-
-// Bits outside a reference's page and layer: a source size or UV grid unlike its page's.
-const RESCALED_TEXTURE_BITS: u32 = ~((GPU_TEXTURE_PAGE_MASK << GPU_TEXTURE_PAGE_SHIFT) | TEXTURE_LAYER_MASK);
-
-struct TextureAddress {
-    uv: vec2<f32>,
-    dx: vec2<f32>,
-    dy: vec2<f32>,
-}
-
-// A cube face's coordinates and gradients on `page`. Textures that fill their page need no
-// rescaling, so they skip the size query, which some GPUs run as another texture instruction.
-fn cube_texture_address(
-    page: texture_2d_array<f32>,
-    reference: u32,
-    uv: vec2<f32>,
-    dx: vec2<f32>,
-    dy: vec2<f32>,
-) -> TextureAddress {
-    var address = TextureAddress(uv, dx, dy);
-    if ((reference & RESCALED_TEXTURE_BITS) != 0u) {
-        let scale = texture_gradient_scale(reference, textureDimensions(page, 0));
-        address = TextureAddress(texture_cube_uv(reference, uv), dx * scale, dy * scale);
-    }
-    return address;
+// Array-layer expansion must not change the exposed rectangle's minification scale. The
+// reference encodes `log2(page) - log2(source)` per axis, so the gradient scale is
+// `2^-shift`: the source size relative to its page, independent of grid or layer size.
+fn texture_gradient_scale(reference: u32) -> vec2<f32> {
+    let shift = vec2(
+        (reference >> GPU_TEXTURE_WIDTH_SHIFT) & GPU_TEXTURE_SIZE_EXPONENT_MASK,
+        (reference >> GPU_TEXTURE_HEIGHT_SHIFT) & GPU_TEXTURE_SIZE_EXPONENT_MASK,
+    );
+    return exp2(-vec2<f32>(shift));
 }

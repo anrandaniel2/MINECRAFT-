@@ -14,8 +14,8 @@ pub(crate) const CHUNK_SAMPLED_TEXTURE_BINDINGS: u32 =
     (assets::MAX_TEXTURE_PAGES + NATIVE_LEAF_TEXTURE_BINDINGS.len()) as u32;
 
 // Admitted source sizes are powers of two up to MAX_TILE_SIZE. Four bits store
-// log2(size) + 1; zero means the physical page size. Grid occupies five more bits.
-// They sit below the page field, which a reference's own width separates.
+// each axis's source-to-page shift. Grid occupies five more bits. They sit below
+// the page field, which a reference's own width separates.
 /// `COLOR_SECOND_TEXTURE` draws the third texture where its alpha exceeds this.
 const ACTOR_FP_EPSILON: f32 = 1.0e-5;
 const TEXTURE_SIZE_BITS: u32 = 4;
@@ -25,34 +25,57 @@ const TEXTURE_GRID_SHIFT: u32 = TEXTURE_HEIGHT_SHIFT + TEXTURE_SIZE_BITS;
 const TEXTURE_SIZE_EXPONENT_MASK: u32 = (1 << TEXTURE_SIZE_BITS) - 1;
 const _: () = assert!(assets::MAX_TILE_SIZE.ilog2() < TEXTURE_SIZE_EXPONENT_MASK);
 
-/// Encodes admitted power-of-two dimensions above the shared page and layer fields.
+/// Encodes each axis's source-to-page shift, `log2(page) - log2(source)`, above the shared
+/// page and layer fields. Shaders turn the shift into a mip gradient scale of `2^-shift`, so
+/// no fragment reads texture dimensions and a padded overlay layer keeps its source density.
 pub(crate) fn gpu_texture_ref(
     reference: assets::TextureRef,
     dimensions: [u32; 2],
     page_size: u32,
 ) -> u32 {
-    if dimensions == [page_size; 2] {
-        reference.raw()
-    } else {
-        debug_assert!(
-            dimensions
-                .iter()
-                .all(|size| size.is_power_of_two() && *size <= assets::MAX_TILE_SIZE)
-        );
-        reference.raw()
-            | ((dimensions[0].ilog2() + 1) << TEXTURE_WIDTH_SHIFT)
-            | ((dimensions[1].ilog2() + 1) << TEXTURE_HEIGHT_SHIFT)
-    }
+    debug_assert!(
+        dimensions
+            .iter()
+            .all(|size| size.is_power_of_two() && *size <= assets::MAX_TILE_SIZE)
+    );
+    encode_page_shift(
+        reference,
+        dimensions.map(|size| size.max(1).ilog2()),
+        page_size,
+    )
 }
 
-/// Adds the terrain entry's UV-grid exponent without changing dimensions, page or layer.
+/// Adds the terrain entry's UV-grid exponent while the shift counts the source before the grid.
 pub(crate) fn gpu_grid_texture_ref(
     reference: assets::TextureRef,
     dimensions: [u32; 2],
     page_size: u32,
     grid: u8,
 ) -> u32 {
-    gpu_texture_ref(reference, dimensions, page_size) | (u32::from(grid) << TEXTURE_GRID_SHIFT)
+    debug_assert!(
+        dimensions
+            .iter()
+            .all(|size| size.is_power_of_two() && *size <= assets::MAX_TILE_SIZE)
+    );
+    let sources = dimensions.map(|size| (size >> grid).max(1));
+    gpu_texture_ref(reference, sources, page_size) | (u32::from(grid) << TEXTURE_GRID_SHIFT)
+}
+
+/// Writes `log2(page) - log2(source)` per axis, zero when the source fills the page.
+fn encode_page_shift(
+    reference: assets::TextureRef,
+    source_exponents: [u32; 2],
+    page_size: u32,
+) -> u32 {
+    let page_exponent = page_size.max(1).ilog2();
+    let shift = |exponent: u32| {
+        page_exponent
+            .saturating_sub(exponent)
+            .min(TEXTURE_SIZE_EXPONENT_MASK)
+    };
+    reference.raw()
+        | (shift(source_exponents[0]) << TEXTURE_WIDTH_SHIFT)
+        | (shift(source_exponents[1]) << TEXTURE_HEIGHT_SHIFT)
 }
 
 /// Resolves the generated biome tint module's table binding, shared by every chunk shader.
@@ -302,4 +325,65 @@ fn legacy_glint_constants() -> String {
         rotation(rules.glint_rotation_radians[0]),
         rotation(rules.glint_rotation_radians[1]),
     )
+}
+
+#[cfg(test)]
+mod encoding_tests {
+    use super::*;
+
+    #[test]
+    fn source_shifts_preserve_gradient_scale() {
+        let reference = assets::TextureRef::new(0, 0).unwrap();
+        let page = 64;
+        let encoded = gpu_texture_ref(reference, [8, 16], page);
+        let field = |word, shift| (word >> shift) & TEXTURE_SIZE_EXPONENT_MASK;
+        assert_eq!(field(encoded, TEXTURE_WIDTH_SHIFT), 3);
+        assert_eq!(field(encoded, TEXTURE_HEIGHT_SHIFT), 2);
+        assert_eq!(gpu_texture_ref(reference, [page; 2], page), reference.raw());
+
+        // A grid halves the exposed source before the page shift: 32 / 64 * 1/2 = 1/4.
+        let gridded = gpu_grid_texture_ref(reference, [32; 2], page, 1);
+        assert_eq!(field(gridded, TEXTURE_WIDTH_SHIFT), 2);
+        assert_eq!(field(gridded, TEXTURE_HEIGHT_SHIFT), 2);
+        assert_eq!(
+            (gridded >> TEXTURE_GRID_SHIFT) & assets::TERRAIN_QUAD_SHIFT_MASK,
+            1
+        );
+    }
+
+    #[test]
+    fn admitted_source_and_grid_scales_match_legacy_math() {
+        let reference = assets::TextureRef::new(2, 2049).unwrap();
+        let field = |word, shift| (word >> shift) & TEXTURE_SIZE_EXPONENT_MASK;
+        for page_exponent in 0..=assets::MAX_TILE_SIZE.ilog2() {
+            let page = 1u32 << page_exponent;
+            for width_exponent in 0..=page_exponent {
+                for height_exponent in 0..=page_exponent {
+                    let dimensions = [1u32 << width_exponent, 1u32 << height_exponent];
+                    for grid in 0..=width_exponent.min(height_exponent) {
+                        let encoded = gpu_grid_texture_ref(reference, dimensions, page, grid as u8);
+                        // The old shader multiplied source/page by 2^-grid. The new
+                        // reference stores page/source-after-grid as a negative exponent.
+                        let old_scale = [
+                            width_exponent as i32 - page_exponent as i32 - grid as i32,
+                            height_exponent as i32 - page_exponent as i32 - grid as i32,
+                        ];
+                        let new_scale = [
+                            -(field(encoded, TEXTURE_WIDTH_SHIFT) as i32),
+                            -(field(encoded, TEXTURE_HEIGHT_SHIFT) as i32),
+                        ];
+                        assert_eq!(
+                            new_scale, old_scale,
+                            "page {page}, dimensions {dimensions:?}, grid {grid}"
+                        );
+                        assert_eq!(encoded & assets::TEXTURE_LAYER_MASK, reference.layer());
+                        assert_eq!(
+                            (encoded >> assets::TEXTURE_PAGE_SHIFT) & assets::TEXTURE_PAGE_MASK,
+                            reference.page()
+                        );
+                    }
+                }
+            }
+        }
+    }
 }
