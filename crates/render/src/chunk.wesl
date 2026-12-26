@@ -1,6 +1,6 @@
 import render::chunk_records::{chunk_origins, animations, animation_frames, clock};
 
-import render::material::{MaterialGpu, materials, positional_material_id, texture_layer, texture_page, texture_cube_uv, texture_gradient_scale, material_face_is_visible, material_uses_native_leaf_colour, material_uses_overlay_mask, material_uv_flags, material_ao_shade, material_mask_varyings, material_mask_reference};
+import render::material::{MaterialGpu, materials, positional_material_id, texture_layer, texture_page, cube_texture_address, material_face_is_visible, material_uses_native_leaf_colour, material_uses_overlay_mask, material_uv_flags, material_ao_shade, material_mask_varyings, material_mask_reference};
 @if(ENHANCED_SHADOW)
 import render::enhanced::caster::caster_clip;
 import bevy_render::view::View;
@@ -555,47 +555,55 @@ fn sample_texture_ref(
 ) -> vec4<f32> {
     let page = texture_page(texture_ref);
     let layer = texture_layer(texture_ref);
-    // The reference already encodes its source-to-page shift, so one gradient scale and
-    // one cube coordinate serve every page branch; no fragment queries texture sizes.
-    let coordinate = texture_cube_uv(texture_ref, uv);
-    let scale = texture_gradient_scale(texture_ref);
     @if(ENHANCED)
     if (page == 0u) {
-        return textureSampleGrad(block_textures_page_0, block_sampler, coordinate, layer, uv_dx * scale, uv_dy * scale);
+        let address = cube_texture_address(block_textures_page_0, texture_ref, uv, uv_dx, uv_dy);
+        return textureSampleGrad(block_textures_page_0, block_sampler, address.uv, layer, address.dx, address.dy);
     }
     @if(ENHANCED)
     if (page == 1u) {
-        return textureSampleGrad(block_textures_page_1, block_sampler, coordinate, layer, uv_dx * scale, uv_dy * scale);
+        let address = cube_texture_address(block_textures_page_1, texture_ref, uv, uv_dx, uv_dy);
+        return textureSampleGrad(block_textures_page_1, block_sampler, address.uv, layer, address.dx, address.dy);
     }
     @if(ENHANCED)
     if (page == 2u) {
-        return textureSampleGrad(block_textures_page_2, block_sampler, coordinate, layer, uv_dx * scale, uv_dy * scale);
+        let address = cube_texture_address(block_textures_page_2, texture_ref, uv, uv_dx, uv_dy);
+        return textureSampleGrad(block_textures_page_2, block_sampler, address.uv, layer, address.dx, address.dy);
     }
     @if(ENHANCED)
     if (page == 3u) {
-        return textureSampleGrad(block_textures_page_3, block_sampler, coordinate, layer, uv_dx * scale, uv_dy * scale);
+        let address = cube_texture_address(block_textures_page_3, texture_ref, uv, uv_dx, uv_dy);
+        return textureSampleGrad(block_textures_page_3, block_sampler, address.uv, layer, address.dx, address.dy);
     }
     @if(ENHANCED)
-    return textureSampleGrad(block_textures_page_4, block_sampler, coordinate, layer, uv_dx * scale, uv_dy * scale);
+    let address = cube_texture_address(block_textures_page_4, texture_ref, uv, uv_dx, uv_dy);
+    @if(ENHANCED)
+    return textureSampleGrad(block_textures_page_4, block_sampler, address.uv, layer, address.dx, address.dy);
     // Mips and animation frames interpolate the original encoded texture bytes.
     @if(!ENHANCED)
     if (page == 0u) {
-        return textureSampleGrad(native_leaf_textures_page_0, block_sampler, coordinate, layer, uv_dx * scale, uv_dy * scale);
+        let address = cube_texture_address(native_leaf_textures_page_0, texture_ref, uv, uv_dx, uv_dy);
+        return textureSampleGrad(native_leaf_textures_page_0, block_sampler, address.uv, layer, address.dx, address.dy);
     }
     @if(!ENHANCED)
     if (page == 1u) {
-        return textureSampleGrad(native_leaf_textures_page_1, block_sampler, coordinate, layer, uv_dx * scale, uv_dy * scale);
+        let address = cube_texture_address(native_leaf_textures_page_1, texture_ref, uv, uv_dx, uv_dy);
+        return textureSampleGrad(native_leaf_textures_page_1, block_sampler, address.uv, layer, address.dx, address.dy);
     }
     @if(!ENHANCED)
     if (page == 2u) {
-        return textureSampleGrad(native_leaf_textures_page_2, block_sampler, coordinate, layer, uv_dx * scale, uv_dy * scale);
+        let address = cube_texture_address(native_leaf_textures_page_2, texture_ref, uv, uv_dx, uv_dy);
+        return textureSampleGrad(native_leaf_textures_page_2, block_sampler, address.uv, layer, address.dx, address.dy);
     }
     @if(!ENHANCED)
     if (page == 3u) {
-        return textureSampleGrad(native_leaf_textures_page_3, block_sampler, coordinate, layer, uv_dx * scale, uv_dy * scale);
+        let address = cube_texture_address(native_leaf_textures_page_3, texture_ref, uv, uv_dx, uv_dy);
+        return textureSampleGrad(native_leaf_textures_page_3, block_sampler, address.uv, layer, address.dx, address.dy);
     }
     @if(!ENHANCED)
-    return textureSampleGrad(native_leaf_textures_page_4, block_sampler, coordinate, layer, uv_dx * scale, uv_dy * scale);
+    let address = cube_texture_address(native_leaf_textures_page_4, texture_ref, uv, uv_dx, uv_dy);
+    @if(!ENHANCED)
+    return textureSampleGrad(native_leaf_textures_page_4, block_sampler, address.uv, layer, address.dx, address.dy);
 }
 
 fn sample_material_texture_ref(
@@ -609,21 +617,24 @@ fn sample_material_texture_ref(
     if (material_uses_native_leaf_colour(material_flags)) {
         let layer = texture_layer(texture_ref);
         let page = texture_page(texture_ref);
-        let coordinate = texture_cube_uv(texture_ref, uv);
-        let scale = texture_gradient_scale(texture_ref);
         if (page == 0u) {
-            return textureSampleGrad(native_leaf_textures_page_0, native_leaf_sampler, coordinate, layer, uv_dx * scale, uv_dy * scale);
+            let address = cube_texture_address(native_leaf_textures_page_0, texture_ref, uv, uv_dx, uv_dy);
+            return textureSampleGrad(native_leaf_textures_page_0, native_leaf_sampler, address.uv, layer, address.dx, address.dy);
         }
         if (page == 1u) {
-            return textureSampleGrad(native_leaf_textures_page_1, native_leaf_sampler, coordinate, layer, uv_dx * scale, uv_dy * scale);
+            let address = cube_texture_address(native_leaf_textures_page_1, texture_ref, uv, uv_dx, uv_dy);
+            return textureSampleGrad(native_leaf_textures_page_1, native_leaf_sampler, address.uv, layer, address.dx, address.dy);
         }
         if (page == 2u) {
-            return textureSampleGrad(native_leaf_textures_page_2, native_leaf_sampler, coordinate, layer, uv_dx * scale, uv_dy * scale);
+            let address = cube_texture_address(native_leaf_textures_page_2, texture_ref, uv, uv_dx, uv_dy);
+            return textureSampleGrad(native_leaf_textures_page_2, native_leaf_sampler, address.uv, layer, address.dx, address.dy);
         }
         if (page == 3u) {
-            return textureSampleGrad(native_leaf_textures_page_3, native_leaf_sampler, coordinate, layer, uv_dx * scale, uv_dy * scale);
+            let address = cube_texture_address(native_leaf_textures_page_3, texture_ref, uv, uv_dx, uv_dy);
+            return textureSampleGrad(native_leaf_textures_page_3, native_leaf_sampler, address.uv, layer, address.dx, address.dy);
         }
-        return textureSampleGrad(native_leaf_textures_page_4, native_leaf_sampler, coordinate, layer, uv_dx * scale, uv_dy * scale);
+        let address = cube_texture_address(native_leaf_textures_page_4, texture_ref, uv, uv_dx, uv_dy);
+        return textureSampleGrad(native_leaf_textures_page_4, native_leaf_sampler, address.uv, layer, address.dx, address.dy);
     }
     return sample_texture_ref(texture_ref, uv, uv_dx, uv_dy);
 }
@@ -765,46 +776,55 @@ flags: u32) -> CutoutSample {
         return CutoutSample(select(0.0, 1.0, sampled.a >= TERRAIN_ALPHA_THRESHOLD), sampled);
     }
     let layer = texture_layer(texture_ref);
-    let coordinate = texture_cube_uv(texture_ref, uv);
     let page = texture_page(texture_ref);
-    // One scale before the branches sizes every page; see `sample_texture_ref`.
-    let scale = texture_gradient_scale(texture_ref);
     @if(ENHANCED)
     if (page == 0u) {
-        return cutout_alpha_array(block_textures_page_0, coordinate, layer, dx * scale, dy * scale, sampled, true, TERRAIN_ALPHA_THRESHOLD);
+        let address = cube_texture_address(block_textures_page_0, texture_ref, uv, dx, dy);
+        return cutout_alpha_array(block_textures_page_0, address.uv, layer, address.dx, address.dy, sampled, true, TERRAIN_ALPHA_THRESHOLD);
     }
     @if(ENHANCED)
     if (page == 1u) {
-        return cutout_alpha_array(block_textures_page_1, coordinate, layer, dx * scale, dy * scale, sampled, true, TERRAIN_ALPHA_THRESHOLD);
+        let address = cube_texture_address(block_textures_page_1, texture_ref, uv, dx, dy);
+        return cutout_alpha_array(block_textures_page_1, address.uv, layer, address.dx, address.dy, sampled, true, TERRAIN_ALPHA_THRESHOLD);
     }
     @if(ENHANCED)
     if (page == 2u) {
-        return cutout_alpha_array(block_textures_page_2, coordinate, layer, dx * scale, dy * scale, sampled, true, TERRAIN_ALPHA_THRESHOLD);
+        let address = cube_texture_address(block_textures_page_2, texture_ref, uv, dx, dy);
+        return cutout_alpha_array(block_textures_page_2, address.uv, layer, address.dx, address.dy, sampled, true, TERRAIN_ALPHA_THRESHOLD);
     }
     @if(ENHANCED)
     if (page == 3u) {
-        return cutout_alpha_array(block_textures_page_3, coordinate, layer, dx * scale, dy * scale, sampled, true, TERRAIN_ALPHA_THRESHOLD);
+        let address = cube_texture_address(block_textures_page_3, texture_ref, uv, dx, dy);
+        return cutout_alpha_array(block_textures_page_3, address.uv, layer, address.dx, address.dy, sampled, true, TERRAIN_ALPHA_THRESHOLD);
     }
     @if(ENHANCED)
-    return cutout_alpha_array(block_textures_page_4, coordinate, layer, dx * scale, dy * scale, sampled, true, TERRAIN_ALPHA_THRESHOLD);
+    let address = cube_texture_address(block_textures_page_4, texture_ref, uv, dx, dy);
+    @if(ENHANCED)
+    return cutout_alpha_array(block_textures_page_4, address.uv, layer, address.dx, address.dy, sampled, true, TERRAIN_ALPHA_THRESHOLD);
     @if(!ENHANCED)
     if (page == 0u) {
-        return cutout_alpha_array(native_leaf_textures_page_0, coordinate, layer, dx * scale, dy * scale, sampled, !material_uses_native_leaf_colour(flags), TERRAIN_ALPHA_THRESHOLD);
+        let address = cube_texture_address(native_leaf_textures_page_0, texture_ref, uv, dx, dy);
+        return cutout_alpha_array(native_leaf_textures_page_0, address.uv, layer, address.dx, address.dy, sampled, !material_uses_native_leaf_colour(flags), TERRAIN_ALPHA_THRESHOLD);
     }
     @if(!ENHANCED)
     if (page == 1u) {
-        return cutout_alpha_array(native_leaf_textures_page_1, coordinate, layer, dx * scale, dy * scale, sampled, !material_uses_native_leaf_colour(flags), TERRAIN_ALPHA_THRESHOLD);
+        let address = cube_texture_address(native_leaf_textures_page_1, texture_ref, uv, dx, dy);
+        return cutout_alpha_array(native_leaf_textures_page_1, address.uv, layer, address.dx, address.dy, sampled, !material_uses_native_leaf_colour(flags), TERRAIN_ALPHA_THRESHOLD);
     }
     @if(!ENHANCED)
     if (page == 2u) {
-        return cutout_alpha_array(native_leaf_textures_page_2, coordinate, layer, dx * scale, dy * scale, sampled, !material_uses_native_leaf_colour(flags), TERRAIN_ALPHA_THRESHOLD);
+        let address = cube_texture_address(native_leaf_textures_page_2, texture_ref, uv, dx, dy);
+        return cutout_alpha_array(native_leaf_textures_page_2, address.uv, layer, address.dx, address.dy, sampled, !material_uses_native_leaf_colour(flags), TERRAIN_ALPHA_THRESHOLD);
     }
     @if(!ENHANCED)
     if (page == 3u) {
-        return cutout_alpha_array(native_leaf_textures_page_3, coordinate, layer, dx * scale, dy * scale, sampled, !material_uses_native_leaf_colour(flags), TERRAIN_ALPHA_THRESHOLD);
+        let address = cube_texture_address(native_leaf_textures_page_3, texture_ref, uv, dx, dy);
+        return cutout_alpha_array(native_leaf_textures_page_3, address.uv, layer, address.dx, address.dy, sampled, !material_uses_native_leaf_colour(flags), TERRAIN_ALPHA_THRESHOLD);
     }
     @if(!ENHANCED)
-    return cutout_alpha_array(native_leaf_textures_page_4, coordinate, layer, dx * scale, dy * scale, sampled, !material_uses_native_leaf_colour(flags), TERRAIN_ALPHA_THRESHOLD);
+    let address = cube_texture_address(native_leaf_textures_page_4, texture_ref, uv, dx, dy);
+    @if(!ENHANCED)
+    return cutout_alpha_array(native_leaf_textures_page_4, address.uv, layer, address.dx, address.dy, sampled, !material_uses_native_leaf_colour(flags), TERRAIN_ALPHA_THRESHOLD);
 }
 
 // Single-sided opaque runs: back-face culling and the mesher's material partition
