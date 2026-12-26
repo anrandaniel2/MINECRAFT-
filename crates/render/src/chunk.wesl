@@ -603,7 +603,22 @@ fn sample_texture_ref(
     return textureSampleGrad(native_leaf_textures_page_4, block_sampler, coordinate, layer, uv_dx * scale, uv_dy * scale);
 }
 
+// `CINNABAR_TERRAIN_ABLATE=texture` removes the block and leaf fetch entirely.
 fn sample_material_texture_ref(
+    texture_ref: u32,
+    uv: vec2<f32>,
+    uv_dx: vec2<f32>,
+    uv_dy: vec2<f32>,
+    material_flags: u32,
+) -> vec4<f32> {
+    @if(ABLATE_TEXTURE)
+    return vec4(1.0);
+    @if(!ABLATE_TEXTURE)
+    return full_sample_material_texture_ref(texture_ref, uv, uv_dx, uv_dy, material_flags);
+}
+
+@if(!ABLATE_TEXTURE)
+fn full_sample_material_texture_ref(
     texture_ref: u32,
     uv: vec2<f32>,
     uv_dx: vec2<f32>,
@@ -633,7 +648,17 @@ fn sample_material_texture_ref(
     return sample_texture_ref(texture_ref, uv, uv_dx, uv_dy);
 }
 
+// `CINNABAR_TERRAIN_ABLATE=fog` compiles the terrain fragment without this feature so a device
+// capture can attribute its cost; see `chunk/pipeline/ablation.rs`.
 fn distance_fog_amount(world_position: vec3<f32>) -> f32 {
+    @if(ABLATE_FOG)
+    return 0.0;
+    @if(!ABLATE_FOG)
+    return full_distance_fog_amount(world_position);
+}
+
+@if(!ABLATE_FOG)
+fn full_distance_fog_amount(world_position: vec3<f32>) -> f32 {
     let distance_to_camera = distance(world_position, view.world_position);
     return clamp(
         (distance_to_camera - atmosphere.fog_color_start.w)
@@ -849,8 +874,18 @@ fn sample_cube_texture(in: VertexOutput, uv_dx: vec2<f32>, uv_dy: vec2<f32>) -> 
 }
 
 // Mixed records mesh one-block faces the vertex blend owns, so fragments skip the lattice.
+// `CINNABAR_TERRAIN_ABLATE=tint` compiles the terrain fragment without the biome tint.
 @if(!ENHANCED)
 fn ordinary_cube_tint_gamma(@if(!ENHANCED)
+in: VertexOutput) -> vec3<f32> {
+    @if(ABLATE_TINT)
+    return vec3(1.0);
+    @if(!ABLATE_TINT)
+    return full_ordinary_cube_tint_gamma(in);
+}
+
+@if(!ENHANCED && !ABLATE_TINT)
+fn full_ordinary_cube_tint_gamma(@if(!ENHANCED)
 in: VertexOutput) -> vec3<f32> {
     if (in.uniform_tint_gamma.a != 0.0) { return in.uniform_tint_gamma.rgb; }
     var tint_gamma = vec3(1.0);

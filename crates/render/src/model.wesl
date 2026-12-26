@@ -782,7 +782,16 @@ sampled: vec4<f32>) -> CutoutSample {
     return model_alpha_footprint(texture_ref, in.uv, dx, dy, sampled, (in.visibility.x & MODEL_UNIT_TILE) == 0u);
 }
 
+// Kept in step with the terrain program's ablation; see `chunk/pipeline/ablation.rs`.
 fn distance_fog_amount(world_position: vec3<f32>) -> f32 {
+    @if(ABLATE_FOG)
+    return 0.0;
+    @if(!ABLATE_FOG)
+    return full_distance_fog_amount(world_position);
+}
+
+@if(!ABLATE_FOG)
+fn full_distance_fog_amount(world_position: vec3<f32>) -> f32 {
     let distance_to_camera = distance(world_position, view.world_position);
     return clamp(
         (distance_to_camera - atmosphere.fog_color_start.w)

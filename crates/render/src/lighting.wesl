@@ -119,7 +119,16 @@ struct PointLightUniform {
 @group(1) @binding(2) var<uniform> world_point_light: PointLightUniform;
 
 // Returns the brightest smooth block-light level contributed by any source.
+// `CINNABAR_TERRAIN_ABLATE=point_light` compiles the terrain fragment without the source loop.
 fn point_light_block_level(position: vec3<f32>) -> f32 {
+    @if(ABLATE_POINT_LIGHT)
+    return 0.0;
+    @if(!ABLATE_POINT_LIGHT)
+    return full_point_light_block_level(position);
+}
+
+@if(!ABLATE_POINT_LIGHT)
+fn full_point_light_block_level(position: vec3<f32>) -> f32 {
     if (world_point_light.enabled.x < 0.5) { return 0.0; }
     var result = 0.0;
     for (var source_index = 0u; source_index < 8u; source_index += 1u) {
@@ -161,7 +170,17 @@ fn terrain_light_levels(sample: u32) -> vec2<f32> {
     return vec2(f32(sample & 15u), f32((sample >> 4u) & 15u));
 }
 
+// `CINNABAR_TERRAIN_ABLATE=lightmap` compiles the terrain fragment without the lightmap response
+// so a device capture can attribute its cost; see `chunk/pipeline/ablation.rs`.
 fn terrain_light_colour(levels: vec2<f32>) -> vec3<f32> {
+    @if(ABLATE_LIGHTMAP)
+    return vec3(1.0);
+    @if(!ABLATE_LIGHTMAP)
+    return full_terrain_light_colour(levels);
+}
+
+@if(!ABLATE_LIGHTMAP)
+fn full_terrain_light_colour(levels: vec2<f32>) -> vec3<f32> {
     let last = TERRAIN_LIGHTMAP_SIDE - 1u;
     let coordinate = clamp(levels * (f32(TERRAIN_LIGHTMAP_SIDE) / f32(last)) - vec2(0.5), vec2(0.0), vec2(f32(last)));
     let lower = vec2<u32>(floor(coordinate));
