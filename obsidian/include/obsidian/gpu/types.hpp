@@ -33,6 +33,26 @@ struct Extent2D {
     }
 };
 
+// Scales `source` down, preserving its aspect ratio, so its longest side is at most `max_side`.
+// The CPU rasteriser fills pixels on the core that runs the frame loop, so a phone panel
+// (2304x1440 on a mid-range tablet) is far past what it can do per frame: the fallback renders
+// small and lets the compositor scale the buffer to the window instead.
+[[nodiscard]] constexpr Extent2D fit_extent(Extent2D source, std::uint32_t max_side) noexcept {
+    if (source.width == 0u || source.height == 0u || max_side == 0u) {
+        return source;
+    }
+    const std::uint32_t longest = source.width > source.height ? source.width : source.height;
+    if (longest <= max_side) {
+        return source;
+    }
+    const float scale = static_cast<float>(max_side) / static_cast<float>(longest);
+    const auto scaled_width = static_cast<std::uint32_t>(static_cast<float>(source.width) * scale);
+    const auto scaled_height = static_cast<std::uint32_t>(static_cast<float>(source.height) * scale);
+    // Never round down to nothing on an extreme aspect ratio.
+    return Extent2D{scaled_width == 0u ? 1u : scaled_width,
+                    scaled_height == 0u ? 1u : scaled_height};
+}
+
 struct Offset2D {
     std::int32_t x = 0;
     std::int32_t y = 0;

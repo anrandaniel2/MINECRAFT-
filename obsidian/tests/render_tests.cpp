@@ -185,6 +185,195 @@ OBS_TEST(empty_render_area_covers_the_whole_surface) {
     CHECK_EQ(std::size_t{32} * 16, lit_pixels(pixels.value()));
 }
 
+// The reference encoder used to pass a draw's first_vertex straight to the bin and then decode the
+// bound buffer from vertex 0, so every UI batch drew the first batch's vertices. Draw the second
+// half of a buffer and the first half must stay untouched.
+OBS_TEST(draw_starts_at_the_first_vertex) {
+    ReferenceDevice device{Extent2D{32, 16}};
+    auto frame = device.begin_frame();
+    CHECK(frame.ok());
+
+    FrameUniforms uniforms{};
+    uniforms.set_view_projection(math::Mat4::identity());
+    uniforms.lighting[0] = 1.0f;
+    uniforms.lighting[1] = 1.0f;
+    BufferDesc uniform_desc;
+    uniform_desc.name = "test.frame-unforms";
+    uniform_desc.size = sizeof(FrameUniforms);
+    uniform_desc.usage = to_bits(BufferUsage::Uniform);
+    auto uniform_buffer = device.create_buffer(
+        uniform_desc, base::ByteSpan{reinterpret_cast<const std::uint8_t*>(&uniforms),
+                                     sizeof(uniforms)});
+    CHECK(uniform_buffer.ok());
+
+    // Six vertices: a degenerate triangle parked far off to the left, then one that covers the
+    // target. Drawing three vertices with a first_vertex of three must show the second triangle.
+    TerrainVertex vertices[6];
+    const float corners[6][2] = {{-9.0f, -9.0f}, {-9.0f, -9.0f}, {-9.0f, -9.0f},
+                                 {-1.0f, -1.0f}, {3.0f, -1.0f},  {-1.0f, 3.0f}};
+    for (std::size_t index = 0; index < 6; ++index) {
+        vertices[index].x = corners[index][0];
+        vertices[index].y = corners[index][1];
+        vertices[index].z = 0.5f;
+        vertices[index].sky_light = 15;
+        vertices[index].ambient_occlusion = 255;
+    }
+    BufferDesc vertex_desc;
+    vertex_desc.name = "test.vertices";
+    vertex_desc.size = sizeof(vertices);
+    vertex_desc.usage = to_bits(BufferUsage::Vertex);
+    auto vertex_buffer = device.create_buffer(
+        vertex_desc, base::ByteSpan{reinterpret_cast<const std::uint8_t*>(vertices),
+                                    sizeof(vertices)});
+    CHECK(vertex_buffer.ok());
+
+    PipelineDesc pipeline_desc;
+    pipeline_desc.name = "test.opaque";
+    pipeline_desc.vertex_layout = VertexLayoutKind::Terrain;
+    pipeline_desc.cull = CullMode::None;
+    pipeline_desc.depth_test = DepthTest::Disabled;
+    pipeline_desc.depth_write = false;
+    pipeline_desc.shade = ShadeModel::Unlit;
+    auto pipeline = device.create_pipeline(pipeline_desc);
+    CHECK(pipeline.ok());
+
+    PassDesc pass;
+    pass.name = "test.pass";
+    ColorAttachmentDesc colour;
+    colour.resource = "swapchain";
+    colour.load = LoadOp::Clear;
+    colour.store = StoreOp::Store;
+    colour.clear = ColorClear{0.0f, 0.0f, 0.0f, 1.0f};
+    pass.color_attachments.push_back(colour);
+    CHECK(device.begin_pass(pass).ok());
+
+    CommandEncoder& encoder = device.encoder();
+    encoder.bind_uniform_buffer(0, uniform_buffer.value(), 0, sizeof(FrameUniforms));
+    encoder.bind_pipeline(pipeline.value());
+    encoder.bind_vertex_buffer(vertex_buffer.value());
+    DrawPushConstants push{};
+    const math::Mat4 model = math::Mat4::identity();
+    std::memcpy(push.model, model.m, sizeof(push.model));
+    push.tint[0] = push.tint[1] = push.tint[2] = push.tint[3] = 1.0f;
+    encoder.push_constants(&push, sizeof(push));
+    encoder.draw(3, 3);
+    CHECK(device.end_pass().ok());
+    CHECK(device.end_frame().ok());
+
+    auto pixels = device.read_back_color();
+    CHECK(pixels.ok());
+    CHECK_EQ(std::size_t{32} * 16, lit_pixels(pixels.value()));
+}
+
+// An index that points past the end of the bound buffer used to be decoded as if the buffer held
+// that many vertices; it has to be dropped instead of reaching into whatever follows the buffer.
+OBS_TEST(out_of_range_indices_draw_nothing) {
+    ReferenceDevice device{Extent2D{16, 8}};
+    auto frame = device.begin_frame();
+    CHECK(frame.ok());
+
+    FrameUniforms uniforms{};
+    uniforms.set_view_projection(math::Mat4::identity());
+    uniforms.lighting[0] = 1.0f;
+    uniforms.lighting[1] = 1.0f;
+    BufferDesc uniform_desc;
+    uniform_desc.name = "test.frame-unforms";
+    uniform_desc.size = sizeof(FrameUniforms);
+    uniform_desc.usage = to_bits(BufferUsage::Uniform);
+    auto uniform_buffer = device.create_buffer(
+        uniform_desc, base::ByteSpan{reinterpret_cast<const std::uint8_t*>(&uniforms),
+                                     sizeof(uniforms)});
+    CHECK(uniform_buffer.ok());
+
+    TerrainVertex vertices[3];
+    for (TerrainVertex& vertex : vertices) {
+        vertex.x = -1.0f;
+        vertex.y = -1.0f;
+        vertex.z = 0.5f;
+        vertex.sky_light = 15;
+        vertex.ambient_occlusion = 255;
+    }
+    BufferDesc vertex_desc;
+    vertex_desc.name = "test.vertices";
+    vertex_desc.size = sizeof(vertices);
+    vertex_desc.usage = to_bits(BufferUsage::Vertex);
+    auto vertex_buffer = device.create_buffer(
+        vertex_desc, base::ByteSpan{reinterpret_cast<const std::uint8_t*>(vertices),
+                                    sizeof(vertices)});
+    CHECK(vertex_buffer.ok());
+
+    const std::uint32_t indices[3] = {0u, 1u, 900u};
+    BufferDesc index_desc;
+    index_desc.name = "test.indices";
+    index_desc.size = sizeof(indices);
+    index_desc.usage = to_bits(BufferUsage::Index);
+    auto index_buffer = device.create_buffer(
+        index_desc, base::ByteSpan{reinterpret_cast<const std::uint8_t*>(indices),
+                                   sizeof(indices)});
+    CHECK(index_buffer.ok());
+
+    PipelineDesc pipeline_desc;
+    pipeline_desc.name = "test.opaque";
+    pipeline_desc.vertex_layout = VertexLayoutKind::Terrain;
+    pipeline_desc.cull = CullMode::None;
+    pipeline_desc.depth_test = DepthTest::Disabled;
+    pipeline_desc.depth_write = false;
+    pipeline_desc.shade = ShadeModel::Unlit;
+    auto pipeline = device.create_pipeline(pipeline_desc);
+    CHECK(pipeline.ok());
+
+    PassDesc pass;
+    pass.name = "test.pass";
+    ColorAttachmentDesc colour;
+    colour.resource = "swapchain";
+    colour.load = LoadOp::Clear;
+    colour.store = StoreOp::Store;
+    colour.clear = ColorClear{0.0f, 0.0f, 0.0f, 1.0f};
+    pass.color_attachments.push_back(colour);
+    CHECK(device.begin_pass(pass).ok());
+
+    CommandEncoder& encoder = device.encoder();
+    encoder.bind_uniform_buffer(0, uniform_buffer.value(), 0, sizeof(FrameUniforms));
+    encoder.bind_pipeline(pipeline.value());
+    encoder.bind_vertex_buffer(vertex_buffer.value());
+    encoder.bind_index_buffer(index_buffer.value(), 0, IndexType::Uint32);
+    DrawPushConstants push{};
+    const math::Mat4 model = math::Mat4::identity();
+    std::memcpy(push.model, model.m, sizeof(push.model));
+    push.tint[0] = push.tint[1] = push.tint[2] = push.tint[3] = 1.0f;
+    encoder.push_constants(&push, sizeof(push));
+    encoder.draw_indexed(3);
+    CHECK(device.end_pass().ok());
+    CHECK(device.end_frame().ok());
+
+    auto pixels = device.read_back_color();
+    CHECK(pixels.ok());
+    // The triangle is degenerate (all three vertices coincide), so nothing is lit either way; what
+    // matters is that reading index 900 did not walk off the decoded range.
+    CHECK_EQ(std::size_t{0}, lit_pixels(pixels.value()));
+}
+
+// The CPU fallback cannot fill a tablet panel, so the render size is capped by the longest side.
+OBS_TEST(fit_extent_caps_the_longest_side) {
+    const Extent2D panel = fit_extent(Extent2D{2304, 1440}, 480);
+    CHECK_EQ(480u, panel.width);
+    CHECK_EQ(300u, panel.height);
+
+    // Already small enough: untouched.
+    const Extent2D small = fit_extent(Extent2D{480, 300}, 480);
+    CHECK_EQ(480u, small.width);
+    CHECK_EQ(300u, small.height);
+
+    // An extreme aspect ratio must not round the short side away.
+    const Extent2D wide = fit_extent(Extent2D{4000, 10}, 480);
+    CHECK_EQ(480u, wide.width);
+    CHECK_EQ(1u, wide.height);
+
+    // Nothing to fit.
+    CHECK(fit_extent(Extent2D{0, 0}, 480).width == 0u);
+    CHECK_EQ(2304u, fit_extent(Extent2D{2304, 1440}, 0).width);
+}
+
 // The block registry's tile indices and the atlas name list live in different modules; when they
 // drifted the world rendered with the wrong textures (grass got stone, dirt got grass).
 OBS_TEST(builtin_atlas_tiles_match_the_block_registry) {

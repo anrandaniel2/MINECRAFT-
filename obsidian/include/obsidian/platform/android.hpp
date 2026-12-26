@@ -32,6 +32,16 @@ void detach_window();
 // can fall back to the headless loop.
 [[nodiscard]] bool install_lifecycle();
 
+// Presents an RGBA8 frame that was drawn on the CPU straight into the attached ANativeWindow.
+//
+// The Vulkan backend owns its swapchain and presents itself; the reference rasteriser has no
+// surface, so without this the fallback path produced frames nobody could see — the device showed
+// the startup overlay, then the watchdog closed the app as "not responding". The window buffer is
+// re-geometried to the frame's size, so the compositor does the upscale rather than the CPU
+// copying `width * height * 4` bytes at panel resolution every frame.
+[[nodiscard]] bool present_cpu_frame(const std::uint8_t* rgba, std::uint32_t width,
+                                     std::uint32_t height);
+
 // True when the OS asked the activity to pause; the main loop should stop submitting frames.
 [[nodiscard]] bool paused() noexcept;
 

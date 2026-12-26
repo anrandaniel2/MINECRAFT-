@@ -20,6 +20,17 @@ math::Mat4 read_model(const DrawPushConstants& constants) noexcept {
     return model;
 }
 
+std::size_t vertex_stride(VertexLayoutKind layout) noexcept {
+    switch (layout) {
+        case VertexLayoutKind::Terrain: return sizeof(TerrainVertex);
+        case VertexLayoutKind::Entity: return sizeof(EntityVertex);
+        case VertexLayoutKind::Ui: return sizeof(UiVertex);
+        case VertexLayoutKind::Particle: return sizeof(ParticleVertex);
+        case VertexLayoutKind::Sky: break;  // generated in clip space, no source vertices
+    }
+    return 0u;
+}
+
 FragmentState fragment_state_for(const PipelineDesc& pipeline, const DrawPushConstants& push) {
     FragmentState state;
     state.tint = read_tint(push);
@@ -167,6 +178,12 @@ private:
         }
 
         for (std::uint32_t instance = 0; instance < instance_count; ++instance) {
+            // A stale offset would otherwise underflow the byte count into a huge span, which the
+            // vertex decode below turns into an impossible allocation.
+            if (device_.bound_vertex_offset_ > vertices->data.size()) {
+                OBS_ERROR("gpu.reference", "vertex buffer offset past the end of the buffer");
+                return;
+            }
             base::ByteSpan vertex_bytes{vertices->data.data() + device_.bound_vertex_offset_,
                                         vertices->data.size() - device_.bound_vertex_offset_};
             if (index_bytes != nullptr) {
@@ -191,7 +208,7 @@ private:
                                       index_scratch_.data(), index_scratch_.size(), 0);
             } else {
                 device_.draw_vertices(pipeline->desc.vertex_layout, vertex_bytes, nullptr, 0,
-                                      vertex_count);
+                                      vertex_count, first_vertex);
             }
             device_.stats_.draw_calls += 1;
         }
@@ -407,7 +424,7 @@ CommandEncoder& ReferenceDevice::encoder() { return *encoder_; }
 
 void ReferenceDevice::draw_vertices(VertexLayoutKind layout, base::ByteSpan vertex_bytes,
                                     const std::uint32_t* indices, std::size_t index_count,
-                                    std::size_t vertex_count) {
+                                    std::size_t vertex_count, std::size_t first_vertex) {
     const Encoder& encoder = *encoder_;
     const math::Mat4 model = read_model(encoder.push_constants_state());
     const math::Mat4 view_projection = [this] {
@@ -448,113 +465,142 @@ void ReferenceDevice::draw_vertices(VertexLayoutKind layout, base::ByteSpan vert
         return result;
     };
 
+    if (layout == VertexLayoutKind::Sky) {
+        // Generated full-screen triangle in clip space.
+        decoded.resize(3);
+        decoded[0].clip = math::Vec4{-1.0f, -1.0f, 0.0f, 1.0f};
+        decoded[1].clip = math::Vec4{3.0f, -1.0f, 0.0f, 1.0f};
+        decoded[2].clip = math::Vec4{-1.0f, 3.0f, 0.0f, 1.0f};
+        decoded[0].uv = math::Vec2{0.0f, 0.0f};
+        decoded[1].uv = math::Vec2{2.0f, 0.0f};
+        decoded[2].uv = math::Vec2{0.0f, 2.0f};
+        for (RasterVertex& vertex : decoded) {
+            vertex.sky_light = 15.0f;
+        }
+        rasterizer_.draw_triangles(decoded.data(), decoded.size(), nullptr, 3);
+        return;
+    }
+
+    const std::size_t stride = vertex_stride(layout);
+    if (stride == 0u) {
+        return;
+    }
+    const std::size_t available = vertex_bytes.size() / stride;
+
+    // Decode only the vertices this draw reads, not the rest of the bound buffer. A mesh buffer
+    // holds every column of terrain and a RasterVertex is many times larger than a source vertex,
+    // so decoding the whole buffer allocated tens of megabytes per draw call: on a device that is
+    // most of a frame and enough heap churn to matter. `decoded[0]` is source vertex `first`.
+    std::vector<std::uint32_t> rebased_indices;
+    const std::uint32_t* draw_indices = indices;
+    std::size_t draw_index_count = indices != nullptr ? index_count : 0u;
+    std::size_t first = 0;
+    std::size_t count = 0;
+    if (indices != nullptr && index_count > 0u) {
+        std::size_t lowest = available;
+        std::size_t highest = 0;
+        bool used = false;
+        for (std::size_t index = 0; index < index_count; ++index) {
+            if (indices[index] >= available) {
+                continue;
+            }
+            lowest = std::min(lowest, static_cast<std::size_t>(indices[index]));
+            highest = std::max(highest, static_cast<std::size_t>(indices[index]));
+            used = true;
+        }
+        if (!used) {
+            return;
+        }
+        // Indices are re-based onto the decoded range; a dangling one collapses onto vertex 0 of
+        // the range where the rasteriser drops the resulting degenerate triangle.
+        rebased_indices.resize(index_count);
+        for (std::size_t index = 0; index < index_count; ++index) {
+            rebased_indices[index] = indices[index] >= available
+                                         ? 0u
+                                         : static_cast<std::uint32_t>(indices[index] - lowest);
+        }
+        draw_indices = rebased_indices.data();
+        first = lowest;
+        count = highest - lowest + 1u;
+    } else {
+        first = std::min(first_vertex, available);
+        const std::size_t remaining = available - first;
+        count = vertex_count > 0 ? std::min(vertex_count, remaining) : remaining;
+    }
+    if (count == 0u) {
+        return;
+    }
+    decoded.resize(count);
+
     switch (layout) {
         case VertexLayoutKind::Terrain: {
-            if (vertex_bytes.size() < sizeof(TerrainVertex)) {
-                return;
-            }
-            const std::size_t count = vertex_bytes.size() / sizeof(TerrainVertex);
-            decoded.resize(count);
             const auto* source = reinterpret_cast<const TerrainVertex*>(vertex_bytes.data());
             for (std::size_t index = 0; index < count; ++index) {
-                decoded[index] = shade_terrain(source[index]);
-                const math::Vec4 clip =
-                    model_view_projection * math::Vec4{source[index].x, source[index].y,
-                                                       source[index].z, 1.0f};
-                decoded[index].clip = clip;
+                const TerrainVertex& vertex = source[first + index];
+                RasterVertex& target = decoded[index];
+                target = shade_terrain(vertex);
+                target.clip = model_view_projection *
+                              math::Vec4{vertex.x, vertex.y, vertex.z, 1.0f};
             }
             break;
         }
         case VertexLayoutKind::Entity: {
-            if (vertex_bytes.size() < sizeof(EntityVertex)) {
-                return;
-            }
-            const std::size_t count = vertex_bytes.size() / sizeof(EntityVertex);
-            decoded.resize(count);
             const auto* source = reinterpret_cast<const EntityVertex*>(vertex_bytes.data());
             for (std::size_t index = 0; index < count; ++index) {
-                RasterVertex vertex;
-                vertex.clip = model_view_projection * math::Vec4{source[index].x, source[index].y,
-                                                                 source[index].z, 1.0f};
-                vertex.uv = math::Vec2{static_cast<float>(source[index].u) / 65535.0f,
-                                       static_cast<float>(source[index].v) / 65535.0f};
-                vertex.color = math::Vec4{static_cast<float>(source[index].r) / 255.0f,
-                                          static_cast<float>(source[index].g) / 255.0f,
-                                          static_cast<float>(source[index].b) / 255.0f,
-                                          static_cast<float>(source[index].a) / 255.0f};
-                vertex.sky_light = 15.0f;
-                decoded[index] = vertex;
+                const EntityVertex& vertex = source[first + index];
+                RasterVertex target;
+                target.clip =
+                    model_view_projection * math::Vec4{vertex.x, vertex.y, vertex.z, 1.0f};
+                target.uv = math::Vec2{static_cast<float>(vertex.u) / 65535.0f,
+                                       static_cast<float>(vertex.v) / 65535.0f};
+                target.color = math::Vec4{static_cast<float>(vertex.r) / 255.0f,
+                                          static_cast<float>(vertex.g) / 255.0f,
+                                          static_cast<float>(vertex.b) / 255.0f,
+                                          static_cast<float>(vertex.a) / 255.0f};
+                target.sky_light = 15.0f;
+                decoded[index] = target;
             }
             break;
         }
         case VertexLayoutKind::Ui: {
-            if (vertex_bytes.size() < sizeof(UiVertex)) {
-                return;
-            }
-            const std::size_t count = vertex_bytes.size() / sizeof(UiVertex);
-            decoded.resize(count);
             const auto* source = reinterpret_cast<const UiVertex*>(vertex_bytes.data());
-            const float width = static_cast<float>(extent_.width);
-            const float height = static_cast<float>(extent_.height);
+            const float width = static_cast<float>(extent_.width == 0 ? 1u : extent_.width);
+            const float height = static_cast<float>(extent_.height == 0 ? 1u : extent_.height);
             for (std::size_t index = 0; index < count; ++index) {
-                RasterVertex vertex = shade_ui(source[index]);
+                const UiVertex& vertex = source[first + index];
+                RasterVertex target = shade_ui(vertex);
                 // Pixel coordinates to clip space, matching shaders/ui.vert.
-                vertex.clip = math::Vec4{(source[index].x / width) * 2.0f - 1.0f,
-                                         (source[index].y / height) * 2.0f - 1.0f, 0.0f, 1.0f};
-                decoded[index] = vertex;
+                target.clip = math::Vec4{(vertex.x / width) * 2.0f - 1.0f,
+                                         (vertex.y / height) * 2.0f - 1.0f, 0.0f, 1.0f};
+                decoded[index] = target;
             }
             break;
         }
         case VertexLayoutKind::Particle: {
-            if (vertex_bytes.size() < sizeof(ParticleVertex)) {
-                return;
-            }
-            const std::size_t count = vertex_bytes.size() / sizeof(ParticleVertex);
-            decoded.resize(count);
             const auto* source = reinterpret_cast<const ParticleVertex*>(vertex_bytes.data());
             for (std::size_t index = 0; index < count; ++index) {
-                RasterVertex vertex;
-                vertex.clip = view_projection * math::Vec4{source[index].x, source[index].y,
-                                                           source[index].z, 1.0f};
-                vertex.uv = math::Vec2{source[index].u, source[index].v};
-                vertex.color = math::Vec4{static_cast<float>(source[index].r) / 255.0f,
-                                          static_cast<float>(source[index].g) / 255.0f,
-                                          static_cast<float>(source[index].b) / 255.0f,
-                                          static_cast<float>(source[index].a) / 255.0f};
-                vertex.sky_light = 15.0f;
-                decoded[index] = vertex;
+                const ParticleVertex& vertex = source[first + index];
+                RasterVertex target;
+                target.clip = view_projection * math::Vec4{vertex.x, vertex.y, vertex.z, 1.0f};
+                target.uv = math::Vec2{vertex.u, vertex.v};
+                target.color = math::Vec4{static_cast<float>(vertex.r) / 255.0f,
+                                          static_cast<float>(vertex.g) / 255.0f,
+                                          static_cast<float>(vertex.b) / 255.0f,
+                                          static_cast<float>(vertex.a) / 255.0f};
+                target.sky_light = 15.0f;
+                decoded[index] = target;
             }
             break;
         }
-        case VertexLayoutKind::Sky: {
-            // Generated full-screen triangle in clip space.
-            decoded.resize(3);
-            decoded[0].clip = math::Vec4{-1.0f, -1.0f, 0.0f, 1.0f};
-            decoded[1].clip = math::Vec4{3.0f, -1.0f, 0.0f, 1.0f};
-            decoded[2].clip = math::Vec4{-1.0f, 3.0f, 0.0f, 1.0f};
-            decoded[0].uv = math::Vec2{0.0f, 0.0f};
-            decoded[1].uv = math::Vec2{2.0f, 0.0f};
-            decoded[2].uv = math::Vec2{0.0f, 2.0f};
-            for (RasterVertex& vertex : decoded) {
-                vertex.sky_light = 15.0f;
-            }
+        case VertexLayoutKind::Sky:
             break;
-        }
     }
 
-    if (decoded.empty()) {
-        return;
-    }
-    if (layout == VertexLayoutKind::Sky) {
-        rasterizer_.draw_triangles(decoded.data(), decoded.size(), nullptr, 3);
-        return;
-    }
-    if (indices != nullptr && index_count > 0) {
-        rasterizer_.draw_triangles(decoded.data(), decoded.size(), indices, index_count);
+    if (draw_indices != nullptr && draw_index_count > 0u) {
+        rasterizer_.draw_triangles(decoded.data(), decoded.size(), draw_indices,
+                                   draw_index_count);
     } else {
-        const std::size_t count =
-            vertex_count > 0 ? std::min(vertex_count, decoded.size()) : decoded.size();
-        rasterizer_.draw_triangles(decoded.data(), decoded.size(), nullptr, count);
+        rasterizer_.draw_triangles(decoded.data(), decoded.size(), nullptr, decoded.size());
     }
 }
 

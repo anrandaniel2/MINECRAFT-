@@ -133,6 +133,15 @@ private:
 #endif
     // Surface size the device currently renders at; Android changes it on rotation and resize.
     gpu::Extent2D surface_extent_{};
+
+    // Size the device renders at. It differs from surface_extent_ only for the CPU fallback, which
+    // cannot fill a tablet panel per frame; the window is re-geometried to this size and the
+    // compositor scales it up.
+    gpu::Extent2D render_extent_{};
+    [[nodiscard]] gpu::Extent2D render_extent_for(gpu::Extent2D surface) const;
+    // Presents a CPU-rasterised frame into the Android window. No-op for a GPU backend, which
+    // presents through its own swapchain, and on builds without a window.
+    void present_if_cpu_backend();
 };
 
 }  // namespace obsidian::core

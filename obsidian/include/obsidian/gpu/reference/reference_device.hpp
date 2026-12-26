@@ -47,6 +47,9 @@ public:
     [[nodiscard]] base::Status resize(Extent2D extent) override;
 
     [[nodiscard]] base::Result<std::vector<std::uint8_t>> read_back_color() override;
+    [[nodiscard]] const std::vector<std::uint8_t>* cpu_color_buffer() const noexcept override {
+        return &rasterizer_.color_pixels();
+    }
     [[nodiscard]] CommandEncoder& encoder() override;
 
     // Test and tooling accessors.
@@ -76,9 +79,11 @@ private:
 
     friend class Encoder;
 
+    // Decodes only the vertices the draw reads: [first_vertex, first_vertex + vertex_count) for a
+    // non-indexed draw, or the range the indices reference for an indexed one.
     void draw_vertices(VertexLayoutKind layout, base::ByteSpan vertex_bytes,
                        const std::uint32_t* indices, std::size_t index_count,
-                       std::size_t vertex_count);
+                       std::size_t vertex_count, std::size_t first_vertex = 0);
     void apply_pass_state();
 
     base::Pool<BufferResource, base::BufferTag> buffers_;

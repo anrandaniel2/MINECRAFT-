@@ -126,6 +126,13 @@ public:
     // buffer, which is what screenshot regression tests use on device.
     [[nodiscard]] virtual base::Result<std::vector<std::uint8_t>> read_back_color() = 0;
 
+    // The last frame's RGBA8 pixels, borrowed rather than copied, for backends that draw on the CPU
+    // and therefore have to hand the frame to the platform themselves. Null on a GPU backend, which
+    // presents through its swapchain.
+    [[nodiscard]] virtual const std::vector<std::uint8_t>* cpu_color_buffer() const noexcept {
+        return nullptr;
+    }
+
     [[nodiscard]] virtual CommandEncoder& encoder() = 0;
 };
 

@@ -1,7 +1,9 @@
 #include "obsidian/platform/android.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstring>
 #include <string>
 #include <thread>
 
@@ -186,6 +188,63 @@ bool wait_for_window(int timeout_ms) {
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     return true;
+}
+
+bool present_cpu_frame(const std::uint8_t* rgba, std::uint32_t width, std::uint32_t height) {
+#if defined(__ANDROID__)
+    auto* window = static_cast<ANativeWindow*>(g_window.load(std::memory_order_acquire));
+    if (window == nullptr || rgba == nullptr || width == 0u || height == 0u) {
+        return false;
+    }
+    // One geometry change per size keeps the compositor's buffer pool stable across frames.
+    static std::uint32_t geometry_width = 0;
+    static std::uint32_t geometry_height = 0;
+    if (geometry_width != width || geometry_height != height) {
+        const int status = ANativeWindow_setBuffersGeometry(
+            window, static_cast<int32_t>(width), static_cast<int32_t>(height),
+            WINDOW_FORMAT_RGBA_8888);
+        if (status != 0) {
+            OBS_WARN("android", "window refuses %ux%u RGBA buffers (%d); presenting at surface size",
+                     width, height, status);
+        }
+        geometry_width = width;
+        geometry_height = height;
+    }
+    ANativeWindow_Buffer buffer{};
+    if (ANativeWindow_lock(window, &buffer, nullptr) != 0) {
+        OBS_WARN("android", "ANativeWindow_lock failed; dropping the frame");
+        return false;
+    }
+    // The window may hand back more bytes per row than the frame has pixels, and its format may be
+    // RGBX, so copy per row and always write an opaque alpha.
+    const std::size_t rows = std::min<std::size_t>(static_cast<std::size_t>(buffer.height),
+                                                   static_cast<std::size_t>(height));
+    const std::size_t columns = std::min<std::size_t>(static_cast<std::size_t>(buffer.width) * 4u,
+                                                      static_cast<std::size_t>(width) * 4u);
+    auto* destination = static_cast<std::uint8_t*>(buffer.bits);
+    const std::size_t destination_stride =
+        static_cast<std::size_t>(buffer.stride > 0 ? buffer.stride : static_cast<int32_t>(width)) *
+        4u;
+    for (std::size_t row = 0; row < rows; ++row) {
+        const std::uint8_t* source = rgba + row * static_cast<std::size_t>(width) * 4u;
+        std::uint8_t* target = destination + row * destination_stride;
+        std::memcpy(target, source, columns);
+        for (std::size_t column = 3; column < columns; column += 4u) {
+            target[column] = 0xffu;
+        }
+    }
+    const int posted = ANativeWindow_unlockAndPost(window);
+    if (posted != 0) {
+        OBS_WARN("android", "ANativeWindow_unlockAndPost failed (%d)", posted);
+        return false;
+    }
+    return true;
+#else
+    (void)rgba;
+    (void)width;
+    (void)height;
+    return false;
+#endif
 }
 
 void request_exit() { g_exit.store(true, std::memory_order_release); }

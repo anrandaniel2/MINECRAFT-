@@ -31,10 +31,48 @@ namespace {
 constexpr std::uint64_t kScreenshotWarmupFrames = 90;
 constexpr float kSpawnX = 8.0f;
 constexpr float kSpawnZ = 8.0f;
+// A frame this slow already blocks Android's input dispatch long enough to be blamed for an ANR.
+constexpr double kSlowFrameWarningMs = 250.0;
+#if defined(__ANDROID__)
+// Longest side the CPU rasteriser renders at on a device. The fallback exists so a broken Vulkan
+// driver still shows something; filling a 2304x1440 panel on the CPU takes seconds per frame, which
+// is exactly the "stopped responding" the device reported.
+constexpr std::uint32_t kCpuFallbackMaxSide = 480;
+#endif
+
+#if defined(__ANDROID__)
+// Appended copy of the log. Android's own exit report for the app says "No client log was written"
+// when it kills a non-responding process, and a logcat session has to be running beforehand, so the
+// engine keeps the same lines in a file the user can pull afterwards.
+void write_log_file(const base::LogRecord& record) {
+    static std::FILE* file = nullptr;
+    static bool attempted = false;
+    if (file == nullptr && !attempted) {
+        const std::string& dir = platform::android::files_dir();
+        if (!dir.empty()) {
+            attempted = true;
+            const std::string path = platform::join_path(dir, "obsidian.log");
+            file = std::fopen(path.c_str(), "a");
+        }
+    }
+    if (file == nullptr) {
+        return;
+    }
+    std::fprintf(file, "[%8.3f] %-5s %-11s %.*s\n", record.timestamp_seconds,
+                 std::string(to_string(record.level)).c_str(),
+                 std::string(record.category).c_str(),
+                 static_cast<int>(record.message.size()), record.message.data());
+    // Flushed per record: the process may be killed by the system with no chance to clean up.
+    std::fflush(file);
+}
+#endif
 
 void log_sink(const base::LogRecord& record) {
-    // One writer for every build: logcat on Android, stderr elsewhere.
+    // logcat on Android (plus the file above), stderr elsewhere.
     base::write_platform(record);
+#if defined(__ANDROID__)
+    write_log_file(record);
+#endif
 }
 
 float tick_alpha(float accumulator) {
@@ -197,9 +235,15 @@ base::Status App::create_device() {
         OBS_WARN("app", "Vulkan backend not compiled in; using the reference rasteriser");
 #endif
     }
-    device_ = std::make_unique<gpu::reference::ReferenceDevice>(
-        gpu::Extent2D{window_->width(), window_->height()});
-    OBS_INFO("app", "reference device (CPU rasteriser) at %ux%u", window_->width(), window_->height());
+    // The fallback renders small on purpose: it is here so a broken driver still shows the world,
+    // and a full tablet panel would take seconds per frame (see kCpuFallbackMaxSide).
+    gpu::Extent2D cpu_extent{window_->width(), window_->height()};
+#if defined(__ANDROID__)
+    cpu_extent = gpu::fit_extent(cpu_extent, kCpuFallbackMaxSide);
+#endif
+    device_ = std::make_unique<gpu::reference::ReferenceDevice>(cpu_extent);
+    OBS_INFO("app", "reference device (CPU rasteriser) at %ux%u", cpu_extent.width,
+             cpu_extent.height);
     return base::Status{};
 }
 
@@ -492,13 +536,52 @@ void App::build_scene(render::Scene& scene, float frame_alpha) {
     scene.ui = &screen_output_.draw;
 }
 
+gpu::Extent2D App::render_extent_for(gpu::Extent2D surface) const {
+#if defined(__ANDROID__)
+    if (device_ != nullptr && device_->cpu_color_buffer() != nullptr) {
+        return gpu::fit_extent(surface, kCpuFallbackMaxSide);
+    }
+#endif
+    (void)surface;
+    return surface;
+}
+
+void App::present_if_cpu_backend() {
+#if defined(__ANDROID__)
+    const gpu::Device* device = device_.get();
+    const std::vector<std::uint8_t>* pixels =
+        device == nullptr ? nullptr : device->cpu_color_buffer();
+    if (pixels == nullptr || pixels->empty()) {
+        return;
+    }
+    if (!platform::android::present_cpu_frame(pixels->data(), render_extent_.width,
+                                              render_extent_.height)) {
+        // Once per process: a window that refuses every frame would otherwise fill logcat.
+        static bool reported = false;
+        if (!reported) {
+            reported = true;
+            OBS_WARN("app", "the CPU fallback could not present %ux%u into the window",
+                     render_extent_.width, render_extent_.height);
+        }
+    }
+#endif
+}
+
 base::Status App::run(std::int32_t max_frames) {
     if (!initialized_) {
         return base::Status{base::ErrorCode::InvalidState, "app not initialised"};
     }
-#if defined(__ANDROID__)
+    // Desktop and headless builds render at the window size; on Android the surface callbacks
+    // replace this as soon as the system hands the window over.
     surface_extent_ = gpu::Extent2D{window_->width(), window_->height()};
-#endif
+    render_extent_ = render_extent_for(surface_extent_);
+    if (!(render_extent_ == surface_extent_) && device_ != nullptr) {
+        // Shrink the backing buffer before the first frame, not after: the first frame has to be
+        // cheap enough for the startup overlay to be replaced by a real picture.
+        (void)device_->resize(render_extent_);
+        OBS_INFO("app", "CPU fallback renders %ux%u into a %ux%u surface", render_extent_.width,
+                 render_extent_.height, surface_extent_.width, surface_extent_.height);
+    }
     const std::int32_t frame_limit =
         max_frames > 0 ? max_frames
                        : (options_.benchmark ? options_.settings.benchmark_frames : 0);
@@ -522,7 +605,14 @@ base::Status App::run(std::int32_t max_frames) {
             if (extent.width > 0 && extent.height > 0 && !(extent == surface_extent_)) {
                 surface_extent_ = extent;
                 if (device_) {
-                    (void)device_->resize(extent);
+                    const gpu::Extent2D render_extent = render_extent_for(extent);
+                    render_extent_ = render_extent;
+                    (void)device_->resize(render_extent);
+                    if (!(render_extent == extent)) {
+                        OBS_INFO("app", "rendering %ux%u for a %ux%u surface (CPU fallback)",
+                                 render_extent.width, render_extent.height, extent.width,
+                                 extent.height);
+                    }
                 }
             }
         }
@@ -601,8 +691,19 @@ base::Status App::run(std::int32_t max_frames) {
         if (!rendered.ok()) {
             OBS_WARN("app", "frame failed: %s", std::string(rendered.error().message()).c_str());
         }
+        if (rendered.ok()) {
+            present_if_cpu_backend();
+        }
         const double frame_ms = (base::monotonic_seconds() - frame_start) * 1000.0;
         frame_history_.record(frame_ms);
+        if (frame_ms > kSlowFrameWarningMs && frame_number_ % 30u == 0u) {
+            // Android blames the app for a frame that blocks long enough, and its exit report does
+            // not carry our log lines, so say it here: logcat then shows which backend and size is
+            // struggling instead of only "app stopped responding".
+            OBS_WARN("app", "slow frame %.0f ms on %s at %ux%u", frame_ms,
+                     std::string(device_->backend_name()).c_str(), render_extent_.width,
+                     render_extent_.height);
+        }
         smoothed_fps_.push(frame_ms > 0.0 ? 1000.0 / frame_ms : 0.0);
         ++frame_number_;
 #if defined(__ANDROID__)
@@ -616,9 +717,10 @@ base::Status App::run(std::int32_t max_frames) {
         if (!options_.screenshot_path.empty() && frame_number_ >= kScreenshotWarmupFrames) {
             auto capture = renderer_->capture_frame();
             if (capture) {
+                // The capture is the size the device actually rendered, which is the surface size
+                // on a GPU backend and the capped size on the CPU fallback.
                 auto png = assets::encode_png(assets::Image{
-                    static_cast<std::uint32_t>(window_->width()),
-                    static_cast<std::uint32_t>(window_->height()), std::move(capture.value())});
+                    render_extent_.width, render_extent_.height, std::move(capture.value())});
                 const auto written = platform::write_binary_file(
                     options_.screenshot_path, png.data(), png.size());
                 OBS_INFO("app", "screenshot %s (%zu bytes)", options_.screenshot_path.c_str(),
