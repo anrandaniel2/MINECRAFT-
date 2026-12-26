@@ -13,6 +13,12 @@
 set -euo pipefail
 
 here="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+# The standalone OBSIDIAN client has its own NativeActivity and does not need
+# the Rust/Go Cinnabar payload. Keep the canonical entry point and signing
+# environment while dispatching that explicit client selection here.
+if [[ "${CINNABAR_ANDROID_CLIENT:-rust}" == "obsidian" ]]; then
+    exec bash "$here/build-obsidian-apk.sh" "$@"
+fi
 # shellcheck source=../common/stage-payload.sh
 source "$here/../common/stage-payload.sh"
 cd "$repo_root"

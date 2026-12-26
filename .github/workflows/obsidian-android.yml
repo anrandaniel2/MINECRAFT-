@@ -1,0 +1,51 @@
+name: Obsidian Android client
+
+# Cross-compile the standalone C++ NativeActivity client and attach a signed test APK.
+on:
+  pull_request:
+    paths:
+      - obsidian/**
+      - packaging/android/build-apk.sh
+      - packaging/android/build-obsidian-apk.sh
+      - .github/workflows/obsidian-android.yml
+  workflow_dispatch:
+
+concurrency:
+  group: obsidian-android-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    name: Build signed OBSIDIAN arm64 APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install the pinned Android SDK packages
+        run: |
+          pin() { python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' packaging/android/runtime.json "$1"; }
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "platforms;android-$(pin target_sdk)" "build-tools;$(pin build_tools)" "ndk;$(pin ndk)" >/dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$(pin ndk)" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/$(pin ndk)" >> "$GITHUB_ENV"
+      - name: Install native Android build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends cmake ninja-build glslang-tools zip
+      - name: Build and sign OBSIDIAN APK
+        run: CINNABAR_ANDROID_CLIENT=obsidian bash packaging/android/build-apk.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: obsidian-android-arm64
+          path: target/android/Obsidian-*-arm64-v8a.apk
+          if-no-files-found: error
+          retention-days: 14
