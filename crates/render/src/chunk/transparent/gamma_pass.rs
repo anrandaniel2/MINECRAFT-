@@ -23,7 +23,6 @@ pub(crate) fn admitted(hdr: bool, _msaa: Msaa, enhanced: bool) -> bool {
     crate::scene_target::opaque_gamma(hdr, enhanced)
 }
 
-
 /// Shares the main colour attachment with opaque geometry and later hand passes.
 pub(in crate::chunk) fn install(app: &mut App) {
     crate::scene_target::install(app);

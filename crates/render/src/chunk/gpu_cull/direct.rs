@@ -783,7 +783,9 @@ pub(crate) fn terrain_pass(
     }
     let gamma = crate::scene_target::opaque_gamma(
         camera.hdr,
-        world.get::<render_scene::EnhancedRendering>(view_entity).is_some(),
+        world
+            .get::<render_scene::EnhancedRendering>(view_entity)
+            .is_some(),
     );
     let color = if occlusion.same_frame {
         Vec::new()

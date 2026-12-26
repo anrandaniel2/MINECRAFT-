@@ -238,7 +238,9 @@ pub(crate) fn late_cull(
     ];
     let gamma = crate::scene_target::opaque_gamma(
         camera.hdr,
-        world.get::<render_scene::EnhancedRendering>(view_entity).is_some(),
+        world
+            .get::<render_scene::EnhancedRendering>(view_entity)
+            .is_some(),
     );
     let colour = scene_target.color_attachment(target, gamma);
     let raster_depth = crate::scene_sampling::view_depth(depth).clone();

@@ -60,7 +60,9 @@ pub(crate) fn scene_opaque<const AFTER_PACK: bool>(
     let gamma = scene.is_some()
         && super::opaque_gamma(
             camera.hdr,
-            world.get::<render_scene::EnhancedRendering>(entity).is_some(),
+            world
+                .get::<render_scene::EnhancedRendering>(entity)
+                .is_some(),
         );
     let color = scene.map_or_else(
         || target.get_color_attachment(),
