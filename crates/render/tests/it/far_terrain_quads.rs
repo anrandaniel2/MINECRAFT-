@@ -42,6 +42,74 @@ fn far_terrain_shader_validates() {
     .unwrap();
 }
 
+/// Whether a block emits a texture load, including nested control flow.
+fn emits_image_load(function: &naga::Function, block: &naga::Block) -> bool {
+    block.iter().any(|statement| match statement {
+        naga::Statement::Emit(range) => range.clone().any(|expression| {
+            matches!(
+                function.expressions[expression],
+                naga::Expression::ImageLoad { .. }
+            )
+        }),
+        naga::Statement::Block(inner) => emits_image_load(function, inner),
+        naga::Statement::If { accept, reject, .. } => {
+            emits_image_load(function, accept) || emits_image_load(function, reject)
+        }
+        naga::Statement::Switch { cases, .. } => cases
+            .iter()
+            .any(|case| emits_image_load(function, &case.body)),
+        naga::Statement::Loop {
+            body, continuing, ..
+        } => {
+            emits_image_load(function, body) || emits_image_load(function, continuing)
+        }
+        _ => false,
+    })
+}
+
+#[test]
+fn fully_fogged_far_colour_returns_before_its_texel_load() {
+    let module = naga::front::wgsl::parse_str(&source()).unwrap();
+    let function = module
+        .functions
+        .iter()
+        .find(|(_, function)| function.name.as_deref() == Some("far_colour"))
+        .expect("far colour helper")
+        .1;
+    let (guard, accepted) = function
+        .body
+        .iter()
+        .enumerate()
+        .find_map(|(index, statement)| match statement {
+            naga::Statement::If { accept, .. }
+                if accept
+                    .iter()
+                    .any(|statement| matches!(statement, naga::Statement::Return { .. })) =>
+            {
+                Some((index, accept))
+            }
+            _ => None,
+        })
+        .expect("full-fog early return");
+    assert!(
+        !emits_image_load(function, accepted),
+        "the fog endpoint must not load a texel"
+    );
+    assert!(
+        !function.body.iter().take(guard).any(|statement| match statement {
+            naga::Statement::Emit(range) => range.clone().any(|expression| {
+                matches!(
+                    function.expressions[expression],
+                    naga::Expression::ImageLoad { .. }
+                )
+            }),
+            _ => false,
+        }),
+        "the texel load must remain after the full-fog branch"
+    );
+    assert!(emits_image_load(function, &function.body));
+}
+
 /// Every face keeps its light, colour, extent and translucent opacity, and winds toward its normal so culling
 /// keeps the outside.
 #[test]

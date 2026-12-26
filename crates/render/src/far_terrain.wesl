@@ -2,7 +2,7 @@
 // stored sky and block light through the terrain lightmap.
 
 import bevy_render::view::View;
-import render::lighting::{actor_distance_fog, face_shade, terrain_light_colour, terrain_light_levels, tint_to_linear};
+import render::lighting::{face_shade, terrain_light_colour, terrain_light_levels, tint_to_linear, world_fog_amount};
 import render::world_projection::{camera_offset_clip, section_camera_offset};
 
 struct FarTile {
@@ -221,8 +221,14 @@ fn far_presentation(in: VertexOutput) -> u32 {
 
 // The gamma colour of a texel under the surface's light, shade and fog.
 fn far_colour(in: VertexOutput, texel: vec2<i32>) -> vec3<f32> {
+    let fog_amount = world_fog_amount(in.offset, vec3(0.0));
+    // At full fog the texel, light and shade cannot affect the result. Keep the encoded fog
+    // endpoint so the existing output transfer and translucent blending remain unchanged.
+    if (fog_amount >= 1.0) {
+        return world_atmosphere.fog_gamma.rgb;
+    }
     let lit = textureLoad(colours, texel, i32(in.layer), 0).rgb * in.shade * in.light;
-    return actor_distance_fog(lit, in.offset, vec3(0.0));
+    return mix(lit, world_atmosphere.fog_gamma.rgb, fog_amount);
 }
 
 struct Surface {
