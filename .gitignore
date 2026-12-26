@@ -21,3 +21,6 @@ __pycache__/
 
 # Generated browser bindings.
 /web/site/pkg/
+
+# Obsidian native build directory
+/build-obsidian/
