@@ -23,13 +23,8 @@ pub(crate) fn admitted(hdr: bool, _msaa: Msaa, enhanced: bool) -> bool {
     opaque_gamma(hdr, enhanced)
 }
 
-/// Whether a view's ordinary opaque pass may write gamma-encoded values through the raw
-/// scene view, skipping the shader transfer and the sRGB target encode. Vanilla terrain
-/// shading already operates in gamma space, so encoding only to decode again costs a
-/// transfer function per pixel.
-pub(crate) fn opaque_gamma(hdr: bool, enhanced: bool) -> bool {
-    !(hdr || render_model::enhanced_rendering_enabled() && enhanced)
-}
+/// Defined beside the shared main-pass nodes; re-exported so every existing caller keeps its path.
+pub(crate) use crate::scene_target::opaque_gamma;
 
 /// Shares the main colour attachment with opaque geometry and later hand passes.
 pub(in crate::chunk) fn install(app: &mut App) {

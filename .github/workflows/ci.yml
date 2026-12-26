@@ -243,25 +243,6 @@ jobs:
         if: ${{ !cancelled() }}
         run: bash scripts/tests/acceptance_test.sh
 
-  browser:
-    name: Browser target and JavaScript edges
-    needs: changes
-    if: needs.changes.outputs.run == 'true' && needs.changes.outputs.runtime == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@1.99.0
-        with:
-          targets: wasm32-unknown-unknown
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-      - name: Restore Rust build cache
-        uses: ./.github/actions/build-cache
-      - name: Check browser crates and JavaScript edges
-        run: cargo run -p devtool --locked -- check-web
-
       # Temporary while CI logs are unreachable: a failing job reports its own diagnostics.
       - name: Report diagnostics
         if: failure()
@@ -283,6 +264,25 @@ jobs:
           if [ -z "${{ github.event.pull_request.number }}" ]; then exit 0; fi
           gh pr comment "${{ github.event.pull_request.number }}" \
             --repo "${{ github.repository }}" --body-file /tmp/report.md
+  browser:
+    name: Browser target and JavaScript edges
+    needs: changes
+    if: needs.changes.outputs.run == 'true' && needs.changes.outputs.runtime == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@1.99.0
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Restore Rust build cache
+        uses: ./.github/actions/build-cache
+      - name: Check browser crates and JavaScript edges
+        run: cargo run -p devtool --locked -- check-web
+
   rust-tests:
     permissions:
       contents: read
