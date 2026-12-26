@@ -704,11 +704,11 @@ struct CubeMasks {
 @if(!ENHANCED)
 fn cube_masks(@if(!ENHANCED)
 in: VertexOutput, @if(!ENHANCED)
+uv: vec2<f32>, @if(!ENHANCED)
 uv_dx: vec2<f32>, @if(!ENHANCED)
 uv_dy: vec2<f32>) -> CubeMasks {
     var masks = CubeMasks(vec3(0.0), 0.0);
     let strength = bitcast<f32>(in.masks.z);
-    let uv = clamp(in.uv, vec2(0.0), quad_shape_uv_limit(in.quad_shape));
     // Explicit gradients keep these samples valid inside the branches.
     if (in.masks.x != 0u) {
         let glow = sample_material_texture_ref(material_mask_reference(in.masks.x), uv, uv_dx, uv_dy, 0u);
@@ -759,7 +759,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> @location(0
     let uv_dx = dpdx(in.uv);
     let uv_dy = dpdy(in.uv);
     if (!material_face_is_visible(in.material_flags, front)) { discard; }
-    var sampled = sample_cube_texture(in, uv_dx, uv_dy);
+    // The colour, coverage and material-mask paths all want the face-clamped coordinate, so it is
+    // formed once here instead of a `quad_shape_uv_limit` switch in each of them.
+    let uv = clamp(in.uv, vec2(0.0), quad_shape_uv_limit(in.quad_shape));
+    var sampled = sample_cube_texture(in, uv, uv_dx, uv_dy);
     @if(!ALPHA_TO_COVERAGE)
     if ((in.material_flags & (1u << 8u)) != 0u && sampled.a < TERRAIN_ALPHA_THRESHOLD) {
         discard;
@@ -769,7 +772,6 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> @location(0
     @if(ALPHA_TO_COVERAGE)
     if ((in.material_flags & (1u << 8u)) != 0u) {
         // Same face-clamped coordinates as the colour sample, so sealed edges never reach outside the face.
-        let uv = clamp(in.uv, vec2(0.0), quad_shape_uv_limit(in.quad_shape));
         let frame_blend = in.frame_blend;
         var cutout = cube_alpha_footprint(in.current_texture, uv, uv_dx, uv_dy, sampled, in.material_flags);
         if (frame_blend > 0.0) {
@@ -781,7 +783,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> @location(0
     @if(OPAQUE_OVERDRAW)
     return vec4(1.0);
     @if(!OPAQUE_OVERDRAW)
-    let shaded = shade_cube(in, sampled, uv_dx, uv_dy);
+    let shaded = shade_cube(in, sampled, uv, uv_dx, uv_dy);
     @if(!OPAQUE_OVERDRAW && ALPHA_TO_COVERAGE)
     return vec4(shaded.rgb, coverage);
     @if(!OPAQUE_OVERDRAW && !ALPHA_TO_COVERAGE)
@@ -857,12 +859,13 @@ fn fragment_solid(in: VertexOutput) -> @location(0) vec4<f32> {
     @if(!OPAQUE_OVERDRAW)
     let uv_dy = dpdy(in.uv);
     @if(!OPAQUE_OVERDRAW)
-    return shade_cube(in, sample_cube_texture(in, uv_dx, uv_dy), uv_dx, uv_dy);
+    let uv = clamp(in.uv, vec2(0.0), quad_shape_uv_limit(in.quad_shape));
+    @if(!OPAQUE_OVERDRAW)
+    return shade_cube(in, sample_cube_texture(in, uv, uv_dx, uv_dy), uv, uv_dx, uv_dy);
 }
 
 // Sealed quad edges extend past the face, so their pixels clamp to its edge texels.
-fn sample_cube_texture(in: VertexOutput, uv_dx: vec2<f32>, uv_dy: vec2<f32>) -> vec4<f32> {
-    let uv = clamp(in.uv, vec2(0.0), quad_shape_uv_limit(in.quad_shape));
+fn sample_cube_texture(in: VertexOutput, uv: vec2<f32>, uv_dx: vec2<f32>, uv_dy: vec2<f32>) -> vec4<f32> {
     let frame_blend = in.frame_blend;
     let current_sample = sample_material_texture_ref(in.current_texture, uv, uv_dx, uv_dy, in.material_flags);
     var sampled = current_sample;
@@ -903,7 +906,7 @@ in: VertexOutput) -> vec3<f32> {
 }
 
 // `uv_dx` and `uv_dy` come from the fragment entry, before any discard.
-fn shade_cube(in: VertexOutput, sampled: vec4<f32>, uv_dx: vec2<f32>, uv_dy: vec2<f32>) -> vec4<f32> {
+fn shade_cube(in: VertexOutput, sampled: vec4<f32>, uv: vec2<f32>, uv_dx: vec2<f32>, uv_dy: vec2<f32>) -> vec4<f32> {
     @if(ENHANCED)
     let colour = apply_material_tint(
         sampled,
@@ -929,7 +932,7 @@ fn shade_cube(in: VertexOutput, sampled: vec4<f32>, uv_dx: vec2<f32>, uv_dy: vec
     @if(!ENHANCED)
     let tint_gamma = ordinary_cube_tint_gamma(in);
     @if(!ENHANCED)
-    let masks = cube_masks(in, uv_dx, uv_dy);
+    let masks = cube_masks(in, uv, uv_dx, uv_dy);
     @if(!ENHANCED)
     let native_colour = native_masked_cube_colour(
         sampled,

@@ -30,7 +30,11 @@ struct PointLightUniform {
     /// `tint_to_gamma(color)`; see the shader's `point_light_tinted_extra`.
     color_gamma: [f32; 4],
     sources: [[f32; 4]; 8],
-    strengths: [[f32; 4]; 2],
+    /// `intensity * 15`. Falloff never exceeds one, so the ceiling alone decides whether a source
+    /// can still raise the block level; zero marks an inactive source.
+    ceilings: [[f32; 4]; 2],
+    /// `radius * radius`, so the range test costs no multiply and no `source.w` read.
+    radii: [[f32; 4]; 2],
 }
 
 /// One channel of the shader's `tint_to_gamma`, evaluated on the host because the point light's
@@ -72,14 +76,17 @@ impl From<WorldPointLight> for PointLightUniform {
                 0.0,
             ],
             sources: std::array::from_fn(|index| sources[index].0),
-            strengths: std::array::from_fn(|group| {
+            ceilings: std::array::from_fn(|group| {
                 std::array::from_fn(|channel| sources[group * 4 + channel].1)
+            }),
+            radii: std::array::from_fn(|group| {
+                std::array::from_fn(|channel| sources[group * 4 + channel].2)
             }),
         }
     }
 }
 
-fn source_uniform(source: WorldPointLightSource, enabled: bool) -> ([f32; 4], f32) {
+fn source_uniform(source: WorldPointLightSource, enabled: bool) -> ([f32; 4], f32, f32) {
     let radius = finite_nonnegative(source.radius);
     let strength = finite_channel(source.intensity);
     let active = enabled && radius > 0.0 && strength > 0.0;
@@ -90,7 +97,8 @@ fn source_uniform(source: WorldPointLightSource, enabled: bool) -> ([f32; 4], f3
             finite_position(source.position[2]),
             if active { radius } else { 0.0 },
         ],
-        if active { strength } else { 0.0 },
+        if active { strength * 15.0 } else { 0.0 },
+        if active { radius * radius } else { 0.0 },
     )
 }
 
@@ -430,7 +438,9 @@ mod fullbright_tests {
                 [0.0; 4],
             ]
         );
-        assert_eq!(uniform.strengths[0], [0.0, 1.0, 0.0, 0.0]);
+        // The shader compares the ceiling against the running maximum, so it carries `* 15`.
+        assert_eq!(uniform.ceilings[0], [0.0, 15.0, 0.0, 0.0]);
+        assert_eq!(uniform.radii[0], [0.0, 81.0, 0.0, 0.0]);
 
         let active = PointLightUniform::from(WorldPointLight::default());
         assert_eq!(active.enabled[0], 0.0);
@@ -454,7 +464,8 @@ mod fullbright_tests {
             ..WorldPointLight::default()
         });
         assert_eq!(remote_only.sources[1], [1.0, 2.0, 3.0, 5.0]);
-        assert_eq!(remote_only.strengths[0][1], 0.5);
+        assert_eq!(remote_only.ceilings[0][1], 7.5);
+        assert_eq!(remote_only.radii[0][1], 25.0);
         assert_eq!(remote_only.sources.len(), 8);
     }
 }

@@ -114,7 +114,11 @@ struct PointLightUniform {
     /// every fragment of a frame, so three `pow` per lit pixel would buy nothing.
     color_gamma: vec4<f32>,
     sources: array<vec4<f32>, 8>,
-    strengths: array<vec4<f32>, 2>,
+    /// `intensity * 15`, zero for an inactive source. Falloff never exceeds one, so this alone
+    /// decides whether a source can still raise the block level.
+    ceilings: array<vec4<f32>, 2>,
+    /// `radius * radius`, so the range test needs no multiply and no `source.w` read.
+    radii: array<vec4<f32>, 2>,
 }
 @group(1) @binding(2) var<uniform> world_point_light: PointLightUniform;
 
@@ -132,20 +136,16 @@ fn full_point_light_block_level(position: vec3<f32>) -> f32 {
     if (world_point_light.enabled.x < 0.5) { return 0.0; }
     var result = 0.0;
     for (var source_index = 0u; source_index < 8u; source_index += 1u) {
-        let source = world_point_light.sources[source_index];
-        let radius = source.w;
-        let intensity = world_point_light.strengths[source_index / 4u][source_index % 4u];
-        if (radius <= 0.0 || intensity <= 0.0) { continue; }
-        // Falloff never exceeds one, so a source whose ceiling cannot beat the running maximum
-        // changes nothing: this compare replaces its square root and falloff evaluation.
-        let ceiling = intensity * 15.0;
+        // An inactive source carries a zero ceiling, and falloff never exceeds one, so this single
+        // compare retires it before its position or radius is read at all.
+        let ceiling = world_point_light.ceilings[source_index / 4u][source_index % 4u];
         if (ceiling <= result) { continue; }
+        let source = world_point_light.sources[source_index];
         let to_light = source.xyz - position;
         let distance_squared = dot(to_light, to_light);
-        if (distance_squared >= radius * radius) { continue; }
+        if (distance_squared >= world_point_light.radii[source_index / 4u][source_index % 4u]) { continue; }
         let distance_to_light = sqrt(max(distance_squared, 0.0));
-        let falloff = clamp(1.0 - distance_to_light / radius, 0.0, 1.0);
-        result = max(result, intensity * falloff * 15.0);
+        result = max(result, ceiling * clamp(1.0 - distance_to_light / source.w, 0.0, 1.0));
     }
     return result;
 }
