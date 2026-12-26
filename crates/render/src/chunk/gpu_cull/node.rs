@@ -236,11 +236,9 @@ pub(crate) fn late_cull(
         SectionSpan::claim(world, "late cull dispatch"),
         SectionSpan::claim(world, "late cull draws"),
     ];
-    let gamma = crate::chunk::transparent::gamma_pass::opaque_gamma(
+    let gamma = crate::scene_target::opaque_gamma(
         camera.hdr,
-        world
-            .get::<render_scene::EnhancedRendering>(view_entity)
-            .is_some(),
+        world.get::<render_scene::EnhancedRendering>(view_entity).is_some(),
     );
     let colour = scene_target.color_attachment(target, gamma);
     let raster_depth = crate::scene_sampling::view_depth(depth).clone();

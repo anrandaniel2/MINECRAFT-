@@ -757,10 +757,7 @@ fn queue_items(mut commands: Commands, mut params: QueueItemParams<'_, '_>) {
                 hdr: extracted_camera.hdr,
                 cull_back: false,
                 invert_culling: view.invert_culling,
-                gamma: crate::chunk::transparent::gamma_pass::opaque_gamma(
-                    extracted_camera.hdr,
-                    false,
-                ),
+                gamma: crate::scene_target::opaque_gamma(extracted_camera.hdr, false),
             },
         ) else {
             continue;
@@ -773,10 +770,7 @@ fn queue_items(mut commands: Commands, mut params: QueueItemParams<'_, '_>) {
                 hdr: extracted_camera.hdr,
                 cull_back: closed_item_culling(*msaa),
                 invert_culling: view.invert_culling,
-                gamma: crate::chunk::transparent::gamma_pass::opaque_gamma(
-                    extracted_camera.hdr,
-                    false,
-                ),
+                gamma: crate::scene_target::opaque_gamma(extracted_camera.hdr, false),
             },
         ) else {
             continue;
@@ -937,7 +931,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for ItemPipeline {
                         hdr: view.hdr,
                         cull_back,
                         invert_culling,
-                        gamma: crate::chunk::transparent::gamma_pass::opaque_gamma(view.hdr, false),
+                        gamma: crate::scene_target::opaque_gamma(view.hdr, false),
                     },
                 )?);
             }

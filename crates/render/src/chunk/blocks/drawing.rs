@@ -159,7 +159,7 @@ pub(super) fn world_draw<const OVERLAY: bool>(
         let gamma = if transparent {
             !camera.hdr
         } else {
-            crate::chunk::transparent::gamma_pass::opaque_gamma(camera.hdr, enhanced)
+            crate::scene_target::opaque_gamma(camera.hdr, enhanced)
         };
         let Some(color) =
             crate::scene_target::retained_color_attachment(world, entity, target, gamma)

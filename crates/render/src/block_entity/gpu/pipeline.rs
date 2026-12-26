@@ -220,7 +220,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for BlockEntityPipeline {
                     mode,
                     msaa: view.msaa,
                     hdr: view.hdr,
-                    gamma: crate::chunk::transparent::gamma_pass::opaque_gamma(view.hdr, false),
+                    gamma: crate::scene_target::opaque_gamma(view.hdr, false),
                 },
             )?);
         }

@@ -99,7 +99,7 @@ fn atmosphere(world: &World, query: ViewQuery<AtmosphereQuery>, mut context: Ren
     }
     let (camera, target, scene, depth, resolution) = query.into_inner();
     let gamma = scene.is_some()
-        && crate::chunk::transparent::gamma_pass::opaque_gamma(
+        && crate::scene_target::opaque_gamma(
             camera.hdr,
             world.get::<render_scene::EnhancedRendering>(view).is_some(),
         );

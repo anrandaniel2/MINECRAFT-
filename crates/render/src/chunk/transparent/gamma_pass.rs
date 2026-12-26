@@ -20,11 +20,9 @@ use bevy::{
 
 /// Encoded blending applies to ordinary LDR views at every sample count.
 pub(crate) fn admitted(hdr: bool, _msaa: Msaa, enhanced: bool) -> bool {
-    opaque_gamma(hdr, enhanced)
+    crate::scene_target::opaque_gamma(hdr, enhanced)
 }
 
-/// Defined beside the shared main-pass nodes; re-exported so every existing caller keeps its path.
-pub(crate) use crate::scene_target::opaque_gamma;
 
 /// Shares the main colour attachment with opaque geometry and later hand passes.
 pub(in crate::chunk) fn install(app: &mut App) {
