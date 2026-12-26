@@ -143,7 +143,7 @@ void handle_command(android_app* app, int32_t command) {
 
 int32_t handle_input(android_app* app, AInputEvent* event) {
   auto& state = *static_cast<AppState*>(app->userData);
-  if (event->type == AINPUT_EVENT_TYPE_MOTION) {
+  if (AInputEvent_getType(event) == AINPUT_EVENT_TYPE_MOTION) {
     const auto action = AMotionEvent_getAction(event) & AMOTION_EVENT_ACTION_MASK;
     if (action == AMOTION_EVENT_ACTION_DOWN) {
       state.touching = true;
@@ -165,7 +165,7 @@ int32_t handle_input(android_app* app, AInputEvent* event) {
       state.touching = false;
       return 1;
     }
-  } else if (event->type == AINPUT_EVENT_TYPE_KEY) {
+  } else if (AInputEvent_getType(event) == AINPUT_EVENT_TYPE_KEY) {
     const auto key = AKeyEvent_getKeyCode(event);
     const auto action = AKeyEvent_getAction(event);
     if (key == AKEYCODE_BACK && action == AKEY_EVENT_ACTION_UP) {
