@@ -27,8 +27,20 @@ use render_scene::{WorldFullbright, WorldLighting, WorldPointLight, WorldPointLi
 struct PointLightUniform {
     enabled: [f32; 4],
     color: [f32; 4],
+    /// `tint_to_gamma(color)`; see the shader's `point_light_tinted_extra`.
+    color_gamma: [f32; 4],
     sources: [[f32; 4]; 8],
     strengths: [[f32; 4]; 2],
+}
+
+/// One channel of the shader's `tint_to_gamma`, evaluated on the host because the point light's
+/// colour is constant for a frame and three `pow` per lit fragment bought nothing.
+fn gamma_channel(linear: f32) -> f32 {
+    if linear > 0.003_130_8 {
+        1.055 * linear.powf(1.0 / 2.4) - 0.055
+    } else {
+        12.92 * linear
+    }
 }
 
 impl From<WorldPointLight> for PointLightUniform {
@@ -44,12 +56,19 @@ impl From<WorldPointLight> for PointLightUniform {
             light.additional[6],
         ]
         .map(|source| source_uniform(source, light.enabled));
+        let color = [
+            finite_channel(light.color[0]),
+            finite_channel(light.color[1]),
+            finite_channel(light.color[2]),
+            0.0,
+        ];
         Self {
             enabled: [if light.enabled { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
-            color: [
-                finite_channel(light.color[0]),
-                finite_channel(light.color[1]),
-                finite_channel(light.color[2]),
+            color,
+            color_gamma: [
+                gamma_channel(color[0]),
+                gamma_channel(color[1]),
+                gamma_channel(color[2]),
                 0.0,
             ],
             sources: std::array::from_fn(|index| sources[index].0),
@@ -392,6 +411,12 @@ mod fullbright_tests {
         });
         assert_eq!(uniform.enabled, [1.0, 0.0, 0.0, 0.0]);
         assert_eq!(uniform.color, [1.0, 0.0, 0.25, 0.0]);
+        // The shader reads this host-evaluated `tint_to_gamma(color)` instead of paying three
+        // `pow` per lit fragment for a value that never changes within a frame.
+        assert_eq!(uniform.color_gamma[3], 0.0);
+        assert!((uniform.color_gamma[0] - 1.0).abs() < 1e-6);
+        assert_eq!(uniform.color_gamma[1], 0.0);
+        assert!((uniform.color_gamma[2] - 0.537_1).abs() < 1e-3);
         assert_eq!(
             uniform.sources,
             [

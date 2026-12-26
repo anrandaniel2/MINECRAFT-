@@ -110,6 +110,9 @@ struct LightmapUniform {
 struct PointLightUniform {
     enabled: vec4<f32>,
     color: vec4<f32>,
+    /// `tint_to_gamma(color)`, evaluated once per frame by the host: the tint is constant for
+    /// every fragment of a frame, so three `pow` per lit pixel would buy nothing.
+    color_gamma: vec4<f32>,
     sources: array<vec4<f32>, 8>,
     strengths: array<vec4<f32>, 2>,
 }
@@ -124,6 +127,10 @@ fn point_light_block_level(position: vec3<f32>) -> f32 {
         let radius = source.w;
         let intensity = world_point_light.strengths[source_index / 4u][source_index % 4u];
         if (radius <= 0.0 || intensity <= 0.0) { continue; }
+        // Falloff never exceeds one, so a source whose ceiling cannot beat the running maximum
+        // changes nothing: this compare replaces its square root and falloff evaluation.
+        let ceiling = intensity * 15.0;
+        if (ceiling <= result) { continue; }
         let to_light = source.xyz - position;
         let distance_squared = dot(to_light, to_light);
         if (distance_squared >= radius * radius) { continue; }
@@ -169,8 +176,7 @@ fn terrain_light_colour(levels: vec2<f32>) -> vec3<f32> {
 
 fn point_light_tinted_extra(base: vec3<f32>, dynamic: vec3<f32>) -> vec3<f32> {
     let extra = max(dynamic - base, vec3(0.0));
-    let tint_gamma = tint_to_gamma(vec4(world_point_light.color.rgb, 1.0)).rgb;
-    return clamp(base + extra * tint_gamma, vec3(0.0), vec3(1.0));
+    return clamp(base + extra * world_point_light.color_gamma.rgb, vec3(0.0), vec3(1.0));
 }
 
 // Adds dynamic block light through the vanilla lightmap response. Existing sky
