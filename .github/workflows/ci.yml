@@ -223,7 +223,8 @@ jobs:
           status=0
           cargo clippy --workspace --all-targets --locked -- -D warnings > /tmp/diag.log 2>&1 || status=$?
           if [ $status -ne 0 ]; then
-            head -200 /tmp/diag.log | while IFS= read -r line; do echo "::error::vclippy $line"; done
+            grep -aE '^(error|warning)' /tmp/diag.log | head -40 | while IFS= read -r line; do echo "::error::vclippy $line"; done
+            tail -100 /tmp/diag.log | while IFS= read -r line; do echo "::error::vclippytail $line"; done
           fi
           exit $status
       - name: Lint off-by-default features
@@ -243,7 +244,8 @@ jobs:
             cargo clippy -p ui-snapshot --features test-support --all-targets --locked -- -D warnings >> /tmp/diag.log 2>&1 || status=1
           fi
           if [ $status -ne 0 ]; then
-            head -200 /tmp/diag.log | while IFS= read -r line; do echo "::error::offby $line"; done
+            grep -aE '^(error|warning)' /tmp/diag.log | head -40 | while IFS= read -r line; do echo "::error::offby $line"; done
+            tail -100 /tmp/diag.log | while IFS= read -r line; do echo "::error::offbytail $line"; done
           fi
           exit $status
       - name: Test developer control adapters
@@ -341,7 +343,8 @@ jobs:
           status=0
           cargo nextest run --workspace --locked --no-run ${{ runner.os == 'Linux' && '--timings' || '' }} --cargo-message-format json-render-diagnostics > "$RUNNER_TEMP/cargo-units.jsonl" 2> /tmp/diag.log || status=$?
           if [ $status -ne 0 ]; then
-            head -200 /tmp/diag.log | while IFS= read -r line; do echo "::error::build $line"; done
+            grep -aE '^(error|warning)' /tmp/diag.log | head -40 | while IFS= read -r line; do echo "::error::build $line"; done
+            tail -100 /tmp/diag.log | while IFS= read -r line; do echo "::error::buildtail $line"; done
           fi
           exit $status
       # Linux lints in `verify`.
@@ -353,7 +356,8 @@ jobs:
           status=0
           cargo clippy --workspace --all-targets --locked --message-format json-render-diagnostics -- -D warnings >> "$RUNNER_TEMP/cargo-units.jsonl" 2> /tmp/diag.log || status=$?
           if [ $status -ne 0 ]; then
-            head -200 /tmp/diag.log | while IFS= read -r line; do echo "::error::clippy $line"; done
+            grep -aE '^(error|warning)' /tmp/diag.log | head -40 | while IFS= read -r line; do echo "::error::clippy $line"; done
+            tail -100 /tmp/diag.log | while IFS= read -r line; do echo "::error::clippytail $line"; done
           fi
           exit $status
       # Windows archives to workflow artifacts, which keep the test binaries, so it saves before
@@ -378,7 +382,8 @@ jobs:
           status=0
           cargo nextest run --workspace -E "$TESTS" --locked --no-fail-fast --no-tests=warn > /tmp/diag.log 2>&1 || status=$?
           if [ $status -ne 0 ]; then
-            head -200 /tmp/diag.log | while IFS= read -r line; do echo "::error::test $line"; done
+            grep -aE '^(error|warning)' /tmp/diag.log | head -40 | while IFS= read -r line; do echo "::error::test $line"; done
+            tail -100 /tmp/diag.log | while IFS= read -r line; do echo "::error::testtail $line"; done
           fi
           exit $status
       - name: Upload Linux test build timings
@@ -576,7 +581,10 @@ jobs:
       # The same whole-workspace commands as full runs, whose cache then leaves only affected
       # crates to build. A package subset would unify features differently and rebuild dependencies.
       - name: Lint Rust workspace
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        shell: bash
+        run: |
+          status=0
+          cargo clippy --workspace --all-targets --locked -- -D warnings > /tmp/diag.log 2>&1 || status=$?
       - name: Build release Go core
         run: go build -trimpath -ldflags "$(bash packaging/common/core-ldflags.sh)" -o "$RUNNER_TEMP/bedrock-core$(go env GOEXE)" ./core/cmd/bedrock-core
       - name: Test Go local transport and credential storage
