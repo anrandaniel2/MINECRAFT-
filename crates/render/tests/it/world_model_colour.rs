@@ -193,8 +193,7 @@ fn snow_and_other_world_models_use_native_terrain_colour_at_day_and_night() {
                     // model words and the atmosphere colour into the uniform, and the shader
                     // must ignore both.
                     let _ = (fog_amount, fog[channel]);
-                    let expected = (texture_gamma * ao_face * light[channel])
-                        * 255.0;
+                    let expected = (texture_gamma * ao_face * light[channel]) * 255.0;
                     assert!(
                         (f32::from(pixels[offset + channel]) - expected).abs() <= 2.0,
                         "{material} {fragment}, layer {layer}, light {light:?}, fog {fog_amount}, frames {blend_frames}, channel {channel}: got {}, native {expected}",
