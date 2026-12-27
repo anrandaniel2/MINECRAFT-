@@ -91,8 +91,8 @@ struct VertexOutput {
     @location(8) world_position: vec3<f32>,
     @if(!ENHANCED)
     @location(8) @interpolate(flat) chunk_origin: vec3<f32>,
-    // Only Enhanced shading reads the baked lightmap colour; vanilla samples the
-    // native table from `native_light_levels` per fragment.
+    // Only Enhanced shading reads the baked lightmap colour; the ordinary variant resolves
+    // the native table either per vertex or from `native_light_levels` per fragment.
     @if(ENHANCED)
     @location(9) lighting: vec3<f32>,
     @if(ENHANCED)
@@ -101,7 +101,13 @@ struct VertexOutput {
     @location(11) ambient_occlusion: f32,
     @if(ENHANCED)
     @location(12) @interpolate(flat) surface_class: u32,
-    @if(!ENHANCED)
+    // The ordinary variant resolves the lightmap and its point lights per vertex, the way
+    // installed RenderChunk does, so a fragment interpolates the finished response instead of
+    // repeating a table fetch and a source loop for every pixel. Location 9 is free there and
+    // Enhanced keeps its own use of it.
+    @if(!ENHANCED && NATIVE_VERTEX_TERRAIN_LIGHT)
+    @location(9) terrain_light: vec3<f32>,
+    @if(!ENHANCED && !NATIVE_VERTEX_TERRAIN_LIGHT)
     @location(10) native_light_levels: vec2<f32>,
     @if(!ENHANCED)
     @location(11) native_ao_face: f32,
@@ -480,11 +486,17 @@ fn sealed_cube_vertex(vertex_index: u32, instance_index: u32, seal_pixels: f32) 
     out.sky_light = sky_illumination(light_sample);
     @if(ENHANCED)
     out.ambient_occlusion = ao;
-    // Native RenderChunk samples its gamma lightmap after applying vertex AO.
-    // Retain separate level and AO interpolants: table lookup occurs in the
-    // fragment stage, not before interpolating its nonlinear RGB output.
-    @if(!ENHANCED)
+    // Native RenderChunk samples its gamma lightmap after applying vertex AO. The ordinary
+    // variant now does the same: this corner resolves the table response and its live point
+    // lights once, and the fragment interpolates that finished colour. The fallback keeps the
+    // separate level and AO interpolants for the per-fragment table lookup.
+    @if(!ENHANCED && !NATIVE_VERTEX_TERRAIN_LIGHT)
     out.native_light_levels = terrain_light_levels(light_sample);
+    @if(!ENHANCED && NATIVE_VERTEX_TERRAIN_LIGHT)
+    out.terrain_light = point_lit_terrain_light_colour(
+        terrain_light_levels(light_sample),
+        world_position,
+    );
     @if(!ENHANCED)
     out.native_ao_face = material_ao_shade(ao * dimming, material.ao_exponent);
     @if(!ENHANCED)
@@ -966,7 +978,9 @@ fn shade_cube(in: VertexOutput, sampled: vec4<f32>, uv: vec2<f32>, uv_dx: vec2<f
     let world = fragment_world_position(in);
     @if(!ENHANCED)
     let tint_gamma = ordinary_cube_tint_gamma(in);
-    @if(!ENHANCED)
+    @if(!ENHANCED && NATIVE_VERTEX_TERRAIN_LIGHT)
+    let lightmap = in.terrain_light;
+    @if(!ENHANCED && !NATIVE_VERTEX_TERRAIN_LIGHT)
     let lightmap = point_lit_terrain_light_colour(in.native_light_levels, world);
     @if(!ENHANCED)
     let fog_amount = distance_fog_amount(world);

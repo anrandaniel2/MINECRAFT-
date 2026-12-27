@@ -257,7 +257,9 @@ pub(crate) fn layout() -> BindGroupLayoutDescriptor {
             },
             BindGroupLayoutEntry {
                 binding: 2,
-                visibility: ShaderStages::FRAGMENT,
+                // Terrain resolves its dynamic block light per vertex, so the ordinary vertex
+                // stage reads the same packed sources the fragment used to loop over.
+                visibility: ShaderStages::VERTEX_FRAGMENT,
                 ty: BindingType::Buffer {
                     ty: BufferBindingType::Uniform,
                     has_dynamic_offset: false,
