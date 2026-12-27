@@ -1,8 +1,8 @@
 # Merging the transparent pass into the opaque pass
 
-Attempted 2026-12-27 on `arena/86c42e75-minecraft`; not landed. Two independent
-architectural facts block it, and either one alone is enough to change the frame's
-appearance. Both were read from the code, not measured.
+Attempted 2026-12-27 on `arena/86c42e75-minecraft`. One of the three blockers is
+removed by `4dd1960`; the other two are structural and still stand. All three were
+read from the code, not measured.
 
 ## What the merge would save
 
@@ -11,61 +11,68 @@ The pass profiler puts the sorted transparent pass at 3.4 ms full resolution and
 cost does not follow pixels. Fusing it into the pass that already owns the colour
 and depth removes one load and one store of both attachments at 1080×2400.
 
-## Blocker 1: the world is drawn through two views of one texture
+## Blocker 1: the world was drawn through two views of one texture — removed
 
-`SceneTarget` keeps an encoded and a linear view of the same colour texture
-(`crates/render/src/scene_target.rs`), and the passes between opaque and
-transparent do not agree on which one to bind:
+`SceneTarget` keeps an encoded and a linear view of the same colour texture. A
+render pass has one colour attachment, so passes that name different views can
+never share one.
 
-| Pass | Colour attachment | File |
-|---|---|---|
-| opaque and cutout | `scene.color_attachment(target, gamma)` | `scene_target/nodes.rs` |
-| far terrain | `scene.color_attachment(target, false)` | `far_terrain/node.rs` |
-| block entities | differs per branch | `chunk/blocks/drawing.rs` |
-| sorted transparency | one pass per contiguous colour-space range | `chunk/transparent/gamma_pass.rs` |
+| Pass | Colour attachment (before `4dd1960`) |
+|---|---|
+| opaque and cutout | `color_attachment(target, opaque_gamma(..))` |
+| far terrain | `color_attachment(target, false)` |
+| block entities | `opaque_gamma(..)` for solid, `!hdr` for overlays |
+| entity shadows | `color_attachment(target, true)` |
+| sorted transparency | `admitted(..)`, which is `opaque_gamma(..)` |
 
-A render pass has one colour attachment, so no pass can host draws from both
-colour spaces. `gamma_transparent` does not merely begin a pass: it groups the
-sorted phase into contiguous ranges of equal colour space
-(`contiguous_ranges`), and begins a separate pass per range with that range's
-attachment, deferring filtered nametags to a second invocation. Fusing the phase
-into the opaque pass would blend linear-space items through the encoded view, or
-the reverse, and would lose the nametag deferral.
+Far terrain was the only world pass that disagreed. `4dd1960` has it return its
+gamma values directly and target the raw view, so every world pass over the scene
+texture now names the same attachment in ordinary views. The stored bytes are
+unchanged, because the removed conversion only round-tripped already-quantised
+gamma values.
 
-## Blocker 2: four passes write the same target between opaque and transparent
+## Blocker 2: the transparent phase is not one range
 
-Systems ordered `.after(ScenePass::Opaque).before(ScenePass::Transparent)`:
+`gamma_transparent` does not replay the phase. It groups the sorted items into
+contiguous runs of equal blend colour space (`contiguous_ranges`), begins a pass per
+run against that run's attachment, and defers filtered nametags to a second
+invocation. After `4dd1960` the ordinary families all land in one gamma run, so this
+is a single pass in practice, but the phase still needs to be replayed with that
+grouping, not with a plain `SortedRenderPhase::render`.
 
-- `far_terrain` (`far_terrain.rs:73`) — opaque horizon geometry, linear view
-- `entity_shadow_render` (`entity_shadow_render.rs:127`) — blended ground decals
-- `chunk::blocks::BlockPass::Opaque` (`chunk/blocks.rs:204`) — block entities
-- `enhanced::snapshot` (`enhanced/graph.rs:44`) — enhanced rendering only
-- late cull and overdraw raster — compute and instrumentation, no colour writes
+## Blocker 3: the shadow pass cannot share a pass with the depth it reads
 
-Transparency drawn at the end of the opaque pass would land under all of them:
-the horizon would be painted over water pixels, and blended shadows would sit
-beneath the surface. Their own ordering relative to each other is unconstrained,
-so there is no single "last" pass to append to.
+`entity_shadows` binds the scene depth as a *sampled texture*
+(`entity_shadow_render/gpu.rs`, depth `TextureSampleType::Depth`) and marks shadow
+volumes in a stencil attachment of its own, with `depth_ops: None`. Wgpu forbids
+reading a texture while it is also attached to the same pass, which is exactly why
+this pass exists separately.
+
+The consequence is that transparency cannot move into the opaque pass without also
+changing where shadows run relative to it:
+
+- Draw shadows after the fused transparency: water is darkened by ground shadows
+  that vanilla puts underneath it. A visible change where a shadow overlaps water.
+- Keep shadows first: the transparent phase has no pass to join, because the only
+  pass after the shadows is the transparent pass itself.
+
+Far terrain and the block-entity passes *could* move into the opaque pass, since
+both are ordinary depth-tested draws; the shadow technique is the one that pins the
+order.
 
 ## What would unblock it
 
-1. **One colour space for the whole world path.** Then every world pass binds the
-   same view, the tail passes can become one pass, and the sorted phase is a
-   candidate to be drawn there. This changes how far terrain and any linear-space
-   material is encoded, so it changes output.
-2. **A world tail pass** that hosts far terrain, block entities, entity shadows and
-   the sorted transparency with the per-range attachment switching inside it. Still
-   needs (1) to drop the extra loads; without it the tail is one pass per colour
-   space, which is what ships today.
-
-Neither is a one-commit change, so the merge is parked here rather than shipped
-gated: a gate that only opened when far terrain was invisible would never open in
-flight, and one that ignored the colour-space split would render water wrongly.
+1. **Rewrite entity shadows without sampling scene depth** — mark volumes with a
+   hardware depth test against the attached scene depth instead of a stencil plus a
+   depth texture read. Then the whole tail (far terrain, block entities, shadows,
+   sorted transparency) can be one pass. This is the actual prerequisite, and it is
+   a rendering-technique change, not a plumbing change.
+2. **Accept shadows over water** and fuse transparency into the opaque pass with the
+   per-range replay. Cheaper, visible, needs the owner's permission.
 
 ## Consequence for the frame budget
 
 The projection in [the draw path](android-terrain-draw-path.md) credited fusion
-with 2.5–3.5 ms toward the 90 fps target. That estimate assumed the transparent
-pass could be appended to the opaque pass. It cannot, as shipped. Reaching 11.1 ms
-therefore needs either the colour-space unification above or a lever that reduces
-per-pixel work, such as compressed block textures.
+with 2.5–3.5 ms toward the 90 fps target. Colour-space unification — the first of
+two prerequisites — is landed; the second is the shadow technique. Until then the
+transparent pass keeps its own load and store.
