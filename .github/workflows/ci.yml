@@ -391,7 +391,21 @@ jobs:
       - name: Test affected Rust packages
         if: ${{ !cancelled() }}
         shell: bash
-        run: cargo nextest run --workspace -E "$TESTS" --locked --no-fail-fast --no-tests=warn > /tmp/diag-test.log 2>&1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          status=0
+          cargo nextest run --workspace -E "$TESTS" --locked --no-fail-fast --no-tests=warn > /tmp/diag-test.log 2>&1 || status=$?
+          if [ $status -ne 0 ] && [ -n "${{ github.event.pull_request.number }}" ]; then
+            {
+              echo 'Test failures follow.'
+              echo '```'
+              grep -aE 'FAIL|Summary|panicked at|failures:' /tmp/diag-test.log | head -60
+              echo '```'
+            } > /tmp/t.md
+            gh pr comment "${{ github.event.pull_request.number }}" --repo "${{ github.repository }}" --body-file /tmp/t.md || true
+          fi
+          exit $status
       - name: Upload Linux test build timings
         if: ${{ !cancelled() && runner.os == 'Linux' }}
         uses: actions/upload-artifact@v7
