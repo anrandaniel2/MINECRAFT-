@@ -14,8 +14,9 @@ use std::sync::OnceLock;
 /// Each accepted feature name and the definition that removes its cost.
 ///
 /// The shader guards behind these names live beside the code they remove: `lightmap` and
-/// `point_light` in `lighting.wesl`, `texture`, `tint` and `fog` in `chunk.wesl`, and `fog` again
-/// in `model.wesl`.
+/// `point_light` in `lighting.wesl`, and `texture` and `tint` in `chunk.wesl`. `fog` stays listed
+/// so existing capture scripts keep parsing, but it is now a no-op: distance fog is removed from
+/// every world shader, so there is nothing left for that ablation to switch off.
 const FEATURES: [(&str, &str); 5] = [
     ("lightmap", "ABLATE_LIGHTMAP"),
     ("texture", "ABLATE_TEXTURE"),

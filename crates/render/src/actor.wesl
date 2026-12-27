@@ -435,7 +435,7 @@ fn actor_colour(input: VertexOutput, front: bool) -> vec4<f32> {
     var legacy_foil = vec3(0.0);
     var legacy_alpha = color.a;
     // A `GLINT` material adds two layers of the glint texture summed, tinted and lit, squared
-    // and added before fog with the alpha unchanged. Its colour, rotation, scroll and scale are
+    // and added after lighting with the alpha unchanged. Its colour, rotation, scroll and scale are
     // unknown, so the client's actor glint supplies them.
     if (input.skin_info.z != 0xffffffffu && (material == ACTOR_MATERIAL_GLINT || (input.material_parameters.z & ACTOR_GLINT_DEFINE_FLAG) != 0u || word_f32(input.skin_info.z * ACTOR_GPU_INSTANCE_WORDS + 35u) != 0.0)) {
         let base = input.skin_info.z * ACTOR_GPU_INSTANCE_WORDS;

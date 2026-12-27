@@ -685,32 +685,16 @@ fn full_sample_material_texture_ref(
     return sample_texture_ref(texture_ref, uv, uv_dx, uv_dy);
 }
 
-// `CINNABAR_TERRAIN_ABLATE=fog` compiles the terrain fragment without this feature so a device
-// capture can attribute its cost; see `chunk/pipeline/ablation.rs`.
+// Distance fog is removed: the amount is a constant zero, so every caller's `mix` collapses to
+// its lit colour and no terrain fragment pays the square root, the divide, the fog-start compare
+// or the extra uniform reads any more. The `CINNABAR_TERRAIN_ABLATE=fog` key stays in
+// `chunk/pipeline/ablation.rs` beside the other switches; the shader no longer branches on it.
 fn distance_fog_amount(world_position: vec3<f32>) -> f32 {
-    @if(ABLATE_FOG)
     return 0.0;
-    @if(!ABLATE_FOG)
-    return full_distance_fog_amount(world_position);
-}
-
-@if(!ABLATE_FOG)
-fn full_distance_fog_amount(world_position: vec3<f32>) -> f32 {
-    let start = atmosphere.fog_color_start.w;
-    let offset = world_position - view.world_position;
-    let squared = dot(offset, offset);
-    // Inside the fog start the amount is zero, which retires the square root and the divide for
-    // every near fragment. A negative start would make the ratio positive there, so it is excluded.
-    if (start >= 0.0 && squared <= start * start) { return 0.0; }
-    return clamp(
-        (sqrt(squared) - start) / max(atmosphere.fog_end_time.x - start, 0.0001),
-        0.0,
-        1.0,
-    );
 }
 
 fn apply_distance_fog(colour: vec3<f32>, world_position: vec3<f32>) -> vec3<f32> {
-    return mix(colour, atmosphere.fog_color_start.rgb, distance_fog_amount(world_position));
+    return colour;
 }
 
 // Current atlas creation/upload uses RGBA8_UNORM,
@@ -718,6 +702,9 @@ fn apply_distance_fog(colour: vec3<f32>, world_position: vec3<f32>) -> vec3<f32>
 // Installed 1.26.51.01 RenderChunk Metal applies palette, AO and lightmap,
 // then gamma fog, without a transfer function. Preserve Bevy's existing
 // sRGB texture/output contract at the renderer boundary, not in its lighting.
+// Distance fog is removed, so `native_leaf_colour`, `native_cube_colour` and
+// `native_masked_cube_colour` return the whole product; their `fog_gamma` and `fog_amount`
+// parameters stay so the pixel fixtures that call them keep one shape.
 fn native_leaf_colour(
     texture_gamma: vec3<f32>,
     tint_gamma: vec3<f32>,
@@ -727,11 +714,10 @@ fn native_leaf_colour(
     fog_amount: f32,
 ) -> vec3<f32> {
     let lit_gamma = ((texture_gamma * tint_gamma) * ao_face) * lightmap_gamma;
-    let fogged = mix(lit_gamma, fog_gamma, fog_amount);
     @if(NATIVE_GAMMA_BLEND)
-    return fogged;
+    return lit_gamma;
     @if(!NATIVE_GAMMA_BLEND)
-    return tint_to_linear(vec4(fogged, 1.0)).rgb;
+    return tint_to_linear(vec4(lit_gamma, 1.0)).rgb;
 }
 
 // Cinnabar material masks of a face: glow RGB added after lighting, and the weight with which
@@ -772,12 +758,11 @@ fn native_cube_colour(
     let overlay = material_uses_overlay_mask(flags);
     let masked_tint = select(tint_gamma, mix(vec3(1.0), tint_gamma, texture.a), overlay);
     let lit_gamma = ((texture.rgb * masked_tint) * ao_face) * lightmap_gamma;
-    let fogged = mix(lit_gamma, fog_gamma, fog_amount);
     let alpha = select(texture.a, 1.0, overlay || material_uses_native_leaf_colour(flags));
     @if(NATIVE_GAMMA_BLEND)
-    return vec4(fogged, alpha);
+    return vec4(lit_gamma, alpha);
     @if(!NATIVE_GAMMA_BLEND)
-    let colour = tint_to_linear(vec4(fogged, 1.0)).rgb;
+    let colour = tint_to_linear(vec4(lit_gamma, 1.0)).rgb;
     @if(!NATIVE_GAMMA_BLEND)
     return vec4(colour, alpha);
 }
@@ -794,15 +779,14 @@ fn native_masked_cube_colour(
     // Apply this in the same gamma domain as the native terrain product.
     let overlay = material_uses_overlay_mask(flags);
     let masked_tint = select(tint_gamma, mix(vec3(1.0), tint_gamma, texture.a), overlay);
-    // Emissive texels skip the face shade and lightmap; glow adds after lighting, before fog.
+    // Emissive texels skip the face shade and lightmap; glow adds after lighting.
     let lit_gamma = ((texture_gamma * masked_tint) * mix(ao_face, 1.0, masks.unlit))
         * mix(lightmap_gamma, vec3(1.0), masks.unlit) + masks.glow;
-    let fogged = mix(lit_gamma, fog_gamma, fog_amount);
     let alpha = select(texture.a, 1.0, overlay || material_uses_native_leaf_colour(flags));
     @if(NATIVE_GAMMA_BLEND)
-    return vec4(fogged, alpha);
+    return vec4(lit_gamma, alpha);
     @if(!NATIVE_GAMMA_BLEND)
-    let colour = tint_to_linear(vec4(fogged, 1.0)).rgb;
+    let colour = tint_to_linear(vec4(lit_gamma, 1.0)).rgb;
     @if(!NATIVE_GAMMA_BLEND)
     return vec4(colour, alpha);
 }

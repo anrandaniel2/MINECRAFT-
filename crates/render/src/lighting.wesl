@@ -338,18 +338,21 @@ struct WorldAtmosphere {
 }
 @group(1) @binding(1) var<uniform> world_atmosphere: WorldAtmosphere;
 
-// Uses the same distance fade as the terrain passes after lighting and overlays.
+// Distance fog is removed: the amount is a constant zero, so actors, dropped items, block
+// entities, far terrain and terrain markers all keep their lit colour at every distance and the
+// blends below collapse. The shared uniform stays bound because the sky and the shader pack read
+// the same fog fields.
 fn world_fog_amount(position: vec3<f32>, camera: vec3<f32>) -> f32 {
-    let start = world_atmosphere.fog_color_start.w;
-    let end = world_atmosphere.fog_end_time.x;
-    return clamp((distance(position, camera) - start) / max(end - start, 0.0001), 0.0, 1.0);
+    return 0.0;
 }
 
 fn world_distance_fog(colour: vec3<f32>, position: vec3<f32>, camera: vec3<f32>) -> vec3<f32> {
     return mix(colour, world_atmosphere.fog_color_start.rgb, world_fog_amount(position, camera));
 }
 
+// The fog blend below is the identity, so an actor fragment no longer pays the fog gamma encode
+// either; the mix stays because it keeps the shared atmosphere uniform in this program's
+// interface, which `review_render_world_actor_fragments_read_shared_fog` pins down.
 fn actor_distance_fog(colour_gamma: vec3<f32>, position: vec3<f32>, camera: vec3<f32>) -> vec3<f32> {
-    let fog_gamma = tint_to_gamma(vec4(world_atmosphere.fog_color_start.rgb, 1.0)).rgb;
-    return mix(colour_gamma, fog_gamma, world_fog_amount(position, camera));
+    return mix(colour_gamma, world_atmosphere.fog_color_start.rgb, 0.0);
 }

@@ -241,7 +241,7 @@ fn sampled_light(case: Case, table: &[f32]) -> [f32; 3] {
 const NATIVE_COLOR_MASK: u32 =
     assets::EntityRenderMaterialState::AUTHORED | assets::EntityRenderMaterialState::COLOR_MASK;
 
-fn expected(case: Case, table: &[f32], fog: [f32; 3]) -> [f32; 4] {
+fn expected(case: Case, table: &[f32], _fog: [f32; 3]) -> [f32; 4] {
     let texel = TEXELS[case.texture as usize].map(|byte| f32::from(byte) / 255.0);
     let mut color = texel;
     if case.tint != 0 {
@@ -361,7 +361,8 @@ fn expected(case: Case, table: &[f32], fog: [f32; 3]) -> [f32; 4] {
         if !legacy {
             color[i] += glint;
         }
-        color[i] = color[i] * (1.0 - case.fog_amount) + fog[i] * case.fog_amount;
+        // Distance fog is removed: the case's fog amount and the atmosphere colour still reach
+        // the shader through the uniform and the instance words, and must leave the pixel alone.
         if legacy {
             color[i] += glint;
         }

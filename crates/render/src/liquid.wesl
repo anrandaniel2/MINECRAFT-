@@ -373,22 +373,16 @@ fn sample_texture_ref(texture_ref: u32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f
     return textureSampleGrad(terrain_gamma_page_4, block_sampler, coordinate, layer, dx * scale, dy * scale);
 }
 
+// Distance fog is removed: the transfer is the identity, so liquid keeps its lit colour at every
+// distance and no fragment pays the fog-start compare or the divide.
 fn apply_distance_fog(colour: vec3<f32>, world_position: vec3<f32>) -> vec3<f32> {
-    let distance_to_camera = distance(world_position, view.world_position);
-    let fog = clamp(
-        (distance_to_camera - atmosphere.fog_color_start.w)
-            / max(atmosphere.fog_end_time.x - atmosphere.fog_color_start.w, 0.0001),
-        0.0,
-        1.0,
-    );
-    return mix(colour, atmosphere.fog_color_start.rgb, fog);
+    return colour;
 }
 
 // Native liquid vertex colours are byte-quantized tint * face shade, without AO.
-// Ordinary RenderChunk composes texture, tint, lightmap and fog in gamma, then
+// Ordinary RenderChunk composes texture, tint and lightmap in gamma, then
 // Native ordinary terrain blends these gamma values into an UNORM framebuffer.
-// The fog colour arrives already encoded in the shared uniform, so fragments
-// repeat no transfer-function work for it.
+// Distance fog is removed, so the product is the whole transfer.
 @if(!ENHANCED)
 fn native_liquid_colour(@if(!ENHANCED)
 sampled_gamma: vec3<f32>, @if(!ENHANCED)
@@ -396,9 +390,7 @@ tint_gamma: vec3<f32>, @if(!ENHANCED)
 in: VertexOutput) -> vec3<f32> {
     let face_tint = floor(clamp(tint_gamma * in.native_face_shade, vec3(0.0), vec3(1.0)) * 255.0 + vec3(0.0001)) / 255.0;
     let base_gamma = sampled_gamma * face_tint * point_lit_terrain_light_colour(in.native_light_levels, in.world_position);
-    let distance_to_camera = distance(in.world_position, view.world_position);
-    let fog = clamp((distance_to_camera - atmosphere.fog_color_start.w) / max(atmosphere.fog_end_time.x - atmosphere.fog_color_start.w, 0.0001), 0.0, 1.0);
-    return mix(base_gamma, atmosphere.fog_gamma.rgb, fog);
+    return base_gamma;
 }
 
 @fragment
@@ -437,8 +429,8 @@ fn shade_liquid(in: VertexOutput, front_facing: bool, dx: vec2<f32>, dy: vec2<f3
         in.ambient_occlusion,
         in.surface_class,
     );
-    // The background is fogged by the same transfer, so preserving source
-    // alpha composes to one fog application instead of double-counting it.
+    // The background takes the same transfer, so preserving source alpha keeps
+    // one blend instead of double-counting it.
     @if(ENHANCED)
     return vec4(apply_distance_fog(colour, in.world_position), sampled.a * in.water_tint.a);
     @if(!ENHANCED && NATIVE_GAMMA_BLEND)

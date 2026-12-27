@@ -132,14 +132,8 @@ fn weather_fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (texel.a <= 0.0 || occluded(in.world_position, in.kind)) {
         discard;
     }
-    let lit = lit_colour(texel.rgb, light_colour(240u));
-    let fog = clamp(
-        (distance(in.world_position, view.world_position) - atmosphere.fog_color_start.w)
-            / max(atmosphere.fog_end_time.x - atmosphere.fog_color_start.w, 0.0001),
-        0.0,
-        1.0,
-    );
-    let colour = mix(lit, atmosphere.fog_color_start.rgb, fog);
+    // Distance fog is removed: weather keeps its lit colour at every distance.
+    let colour = lit_colour(texel.rgb, light_colour(240u));
     @if(NATIVE_GAMMA_BLEND)
     return vec4(tint_to_gamma(vec4(colour, 1.0)).rgb, texel.a);
     @if(!NATIVE_GAMMA_BLEND)

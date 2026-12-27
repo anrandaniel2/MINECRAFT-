@@ -257,16 +257,15 @@ fn native_cube_and_leaf_pixels_match_gamma_products_without_changing_carried_col
                     case.tint[channel]
                 };
                 let lit = ((texture * tint) * case.ao) * case.light[channel];
-                lit * (1.0 - case.fog_amount) + case.fog[channel] * case.fog_amount
+                // Distance fog is removed, so a case's fog colour and amount must not move the
+                // pixel even though both still reach the shader through the witness uniform.
+                lit
             } else {
                 let lit = gamma_to_linear(texture)
                     * gamma_to_linear(case.tint[channel])
                     * case.ao
                     * case.light[channel];
-                linear_to_gamma(
-                    lit * (1.0 - case.fog_amount)
-                        + gamma_to_linear(case.fog[channel]) * case.fog_amount,
-                )
+                linear_to_gamma(lit)
             };
             let expected = (expected.clamp(0.0, 1.0) * 255.0).round() as u8;
             assert!(
@@ -313,6 +312,6 @@ struct LeafWitnessCase {
         return native_cube_colour(sampled, flags, witness.tint_ao.rgb, witness.tint_ao.w, witness.light_flags.rgb, witness.fog_amount.rgb, witness.fog_amount.w);
     }
     let lit = lit_colour(tint_to_linear(sampled).rgb * tint_to_linear(vec4(witness.tint_ao.rgb, 1.0)).rgb, witness.light_flags.rgb * witness.tint_ao.w);
-    return vec4(mix(lit, witness.fog_amount.rgb, witness.fog_amount.w), 1.0);
+    return vec4(lit, 1.0);
 }
 "#;
