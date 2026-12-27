@@ -39,11 +39,11 @@ pub(crate) fn draws(world: &World, state: &FarTerrainView) -> bool {
 
 /// Binds the far terrain pipeline, view uniforms and lightmap, then issues one instanced draw per
 /// visible tile into an open world pass.
-pub(crate) fn draw_into(
-    world: &World,
+pub(crate) fn draw_into<'a>(
+    world: &'a World,
     offset: &ViewUniformOffset,
-    state: &FarTerrainView,
-    pass: &mut TrackedRenderPass,
+    state: &'a FarTerrainView,
+    pass: &mut TrackedRenderPass<'a>,
 ) -> bool {
     let (Some((_, bind_group)), Some(pipeline), Some(lightmap)) = (
         state.bind_group.as_ref(),

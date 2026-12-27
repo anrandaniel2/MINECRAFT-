@@ -144,15 +144,15 @@ pub(crate) fn scene_tail(
     let (viewport, scissor) = match viewport {
         // A camera viewport outside the attachment draws nothing at all.
         Some(None) => return Ok(()),
-        Some(Some(viewport)) => (
-            Some(viewport),
-            render_model::UiScissor::new(
+        Some(Some(viewport)) => {
+            let scissor = render_model::UiScissor::new(
                 viewport.physical_position.x,
                 viewport.physical_position.y,
                 viewport.physical_size.x,
                 viewport.physical_size.y,
-            ),
-        ),
+            );
+            (Some(viewport), scissor)
+        }
         None => (
             None,
             render_model::UiScissor::new(0, 0, extent[0], extent[1]),

@@ -32,12 +32,12 @@ pub(crate) fn draws(world: &World, scene: &SceneTarget, state: &EntityShadowView
 
 /// Multiplies the visible ground under every caster into an open world pass, scissored to the
 /// rectangle the discs cover.
-pub(crate) fn draw_into(
-    world: &World,
+pub(crate) fn draw_into<'a>(
+    world: &'a World,
     scene: &SceneTarget,
     offset: &ViewUniformOffset,
-    state: &EntityShadowView,
-    pass: &mut TrackedRenderPass,
+    state: &'a EntityShadowView,
+    pass: &mut TrackedRenderPass<'a>,
 ) -> bool {
     let (Some(rect), Some(gpu), Some((_, bind_group)), Some(pipeline)) = (
         coverage(scene, state),
