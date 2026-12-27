@@ -182,10 +182,10 @@ impl LightmapTexture {
             address_mode_w: AddressMode::ClampToEdge,
             mag_filter: FilterMode::Linear,
             min_filter: FilterMode::Linear,
-            mipmap_filter: FilterMode::Nearest,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
             lod_min_clamp: 0.0,
             lod_max_clamp: 0.0,
-            ..default()
+            ..Default::default()
         });
         Self {
             texture,
@@ -199,8 +199,8 @@ impl LightmapTexture {
             TexelCopyTextureInfo {
                 texture: &self.texture,
                 mip_level: 0,
-                origin: default(),
-                aspect: default(),
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
             },
             image,
             TexelCopyBufferLayout {
