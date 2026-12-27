@@ -43,7 +43,7 @@ pub(crate) fn prepare_shadow_views(
             .unwrap_or_else(|| view.clip_from_view * view.world_from_view.to_matrix().inverse());
         let rect = shadow_screen_rect(clip_from_world, &scene.0.shadows, view.viewport.to_array());
         let format = target.main_texture().format().remove_srgb_suffix();
-        let Some(state) = state else {
+        let Some(mut state) = state else {
             if rect.is_none() {
                 continue;
             }

@@ -881,7 +881,7 @@ pub(super) fn prepare_far_terrain_views(
     // With nothing to draw no pipeline is compiled and no bind group is made.
     if gpu.draws.is_empty() {
         for (.., state) in &mut views {
-            if let Some(state) = state {
+            if let Some(mut state) = state {
                 state.release();
             }
         }
