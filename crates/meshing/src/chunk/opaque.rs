@@ -1,6 +1,6 @@
 use std::cell::OnceCell;
 
-use assets::BlockFlags;
+use assets::{BlockFlags, MAX_TEXTURE_PAGES};
 
 use crate::{
     CubeQuadLayout, DiagnosticGeometryCount, DiagnosticGeometrySummary, Face, PackedQuad,
@@ -47,6 +47,8 @@ impl DiagnosticGeometryAccumulator {
 pub(crate) struct CubeQuadStreams {
     solid: Vec<PackedQuad>,
     solid_lighting: Vec<PackedQuadLighting>,
+    /// Texture page of each solid quad, parallel to `solid`; the page becomes draw state.
+    solid_pages: Vec<u8>,
     solid_counts: [u32; 6],
     two_sided: Vec<PackedQuad>,
     two_sided_lighting: Vec<PackedQuadLighting>,
@@ -56,16 +58,18 @@ impl CubeQuadStreams {
     /// Counts temporary quad and lighting storage, excluding result-owned streams.
     pub(crate) fn retained_bytes(&self) -> usize {
         (self.solid.capacity() + self.two_sided.capacity()) * size_of::<PackedQuad>()
+            + self.solid_pages.capacity()
             + (self.solid_lighting.capacity() + self.two_sided_lighting.capacity())
                 * size_of::<PackedQuadLighting>()
     }
 
     /// Solid quads must arrive grouped by face in `Face::ALL` order.
-    fn push(&mut self, quad: PackedQuad, lighting: PackedQuadLighting, solid: bool) {
+    fn push(&mut self, quad: PackedQuad, lighting: PackedQuadLighting, solid: bool, page: u8) {
         if solid {
             self.solid_counts[quad.face().index()] += 1;
             self.solid.push(quad);
             self.solid_lighting.push(lighting);
+            self.solid_pages.push(page);
         } else {
             self.two_sided.push(quad);
             self.two_sided_lighting.push(lighting);
@@ -73,23 +77,45 @@ impl CubeQuadStreams {
     }
 
     /// Copies the final streams into result-owned storage, retaining temporary capacities.
+    ///
+    /// Each solid face run is also grouped by texture page, so one indirect command can bind a
+    /// single page array instead of every draw carrying all of them. A run's quads are opaque
+    /// and depth-tested, so grouping them differently cannot change a pixel.
     pub(crate) fn finish(&self) -> (Vec<PackedQuad>, Vec<PackedQuadLighting>, CubeQuadLayout) {
         let len = self.solid.len() + self.two_sided.len();
         let mut quads = Vec::with_capacity(len);
         let mut lighting = Vec::with_capacity(len);
+        let mut order = vec![0_u32; self.solid.len()];
+        let mut page_counts = [[0_u32; MAX_TEXTURE_PAGES]; 6];
         for face in CubeQuadLayout::SOLID_FACE_ORDER {
             let start = self.solid_counts[..face.index()].iter().sum::<u32>() as usize;
             let range = start..start + self.solid_counts[face.index()] as usize;
-            quads.extend_from_slice(&self.solid[range.clone()]);
-            lighting.extend_from_slice(&self.solid_lighting[range]);
+            let pages = &self.solid_pages[range.clone()];
+            let mut per_page = [0_u32; MAX_TEXTURE_PAGES];
+            for &page in pages {
+                per_page[(page as usize).min(MAX_TEXTURE_PAGES - 1)] += 1;
+            }
+            let mut cursor = [0_u32; MAX_TEXTURE_PAGES];
+            let mut running = 0_u32;
+            for (page, count) in per_page.into_iter().enumerate() {
+                cursor[page] = running;
+                running += count;
+            }
+            for (offset, &page) in pages.iter().enumerate() {
+                let bucket = (page as usize).min(MAX_TEXTURE_PAGES - 1);
+                order[start + cursor[bucket] as usize] = (start + offset) as u32;
+                cursor[bucket] += 1;
+            }
+            page_counts[face.index()] = per_page;
+        }
+        for &index in &order {
+            let index = index as usize;
+            quads.push(self.solid[index]);
+            lighting.push(self.solid_lighting[index]);
         }
         quads.extend_from_slice(&self.two_sided);
         lighting.extend_from_slice(&self.two_sided_lighting);
-        (
-            quads,
-            lighting,
-            CubeQuadLayout::from_solid_counts(self.solid_counts),
-        )
+        (quads, lighting, CubeQuadLayout::from_page_counts(page_counts))
     }
 
     /// Resets ordering metadata and retains only ordinary-sized working buffers.
@@ -98,6 +124,7 @@ impl CubeQuadStreams {
         let limit = Face::ALL.len() * SIDE * SIDE * RETAIN_MULTIPLIER;
         reset_buffer(&mut self.solid, limit);
         reset_buffer(&mut self.solid_lighting, limit);
+        reset_buffer(&mut self.solid_pages, limit);
         reset_buffer(&mut self.two_sided, limit);
         reset_buffer(&mut self.two_sided_lighting, limit);
         self.solid_counts.fill(0);
@@ -445,6 +472,7 @@ pub(crate) fn greedy_slice(
                 ),
                 lighting,
                 crate::is_single_sided_opaque(output.materials, material_id),
+                material.texture.page() as u8,
             );
             if material_id == assets::DIAGNOSTIC_MATERIAL {
                 output
@@ -474,8 +502,8 @@ mod scratch_tests {
         let quad = PackedQuad::new([1, 2, 3], Face::PositiveY, 1, 1, 0);
         let light = PackedQuadLighting::default();
         for _ in 0..SIDE * SIDE {
-            streams.push(quad, light, true);
-            streams.push(quad, light, false);
+            streams.push(quad, light, true, 0);
+            streams.push(quad, light, false, 0);
         }
         let output = streams.finish();
         let retained = streams.retained_bytes();
@@ -484,14 +512,14 @@ mod scratch_tests {
         assert_eq!(streams.solid_counts, [0; 6]);
         assert!(streams.finish().0.is_empty());
         for _ in 0..SIDE * SIDE {
-            streams.push(quad, light, true);
-            streams.push(quad, light, false);
+            streams.push(quad, light, true, 0);
+            streams.push(quad, light, false, 0);
         }
         assert_eq!(streams.retained_bytes(), retained);
         assert_eq!(streams.finish(), output);
         for _ in 0..=limit {
-            streams.push(quad, light, true);
-            streams.push(quad, light, false);
+            streams.push(quad, light, true, 0);
+            streams.push(quad, light, false, 0);
         }
         streams.reset();
         assert_eq!(streams.retained_bytes(), 0);
