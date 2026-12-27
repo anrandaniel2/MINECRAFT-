@@ -26,7 +26,16 @@ pub(super) fn far_terrain(
     query: bevy::render::renderer::ViewQuery<FarTerrainQuery>,
     mut context: RenderContext,
 ) -> bevy::ecs::error::Result {
+    let view_entity = query.entity();
     let (camera, target, scene, depth, offset, state) = query.into_inner();
+    // Far tiles encode their own colour when the ordinary opaque pass does, so both write the
+    // raw view of the scene texture and later world passes can share the attachment.
+    let gamma = crate::scene_target::opaque_gamma(
+        camera.hdr,
+        world
+            .get::<render_scene::EnhancedRendering>(view_entity)
+            .is_some(),
+    );
     let (Some((_, bind_group)), Some(pipeline), Some(lightmap)) = (
         state.bind_group.as_ref(),
         world
@@ -45,7 +54,7 @@ pub(super) fn far_terrain(
     }
     let mut pass = context.begin_tracked_render_pass(RenderPassDescriptor {
         label: Some("far terrain"),
-        color_attachments: &[Some(scene.color_attachment(target, false))],
+        color_attachments: &[Some(scene.color_attachment(target, gamma))],
         depth_stencil_attachment: Some(depth.get_attachment(StoreOp::Store)),
         timestamp_writes: crate::gpu_timing::render_pass_timestamps(
             world,
@@ -55,7 +64,7 @@ pub(super) fn far_terrain(
         multiview_mask: None,
     });
     if let Some(viewport) = camera.viewport.as_ref() {
-        let extent = crate::render_bounds::extent(scene.color_view(false));
+        let extent = crate::render_bounds::extent(scene.color_view(gamma));
         let Some(viewport) = crate::render_bounds::viewport(viewport, extent) else {
             return Ok(());
         };
