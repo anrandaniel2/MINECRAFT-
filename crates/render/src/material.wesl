@@ -115,9 +115,19 @@ fn texture_page(reference: u32) -> u32 {
     return (reference >> GPU_TEXTURE_PAGE_SHIFT) & GPU_TEXTURE_PAGE_MASK;
 }
 
+// `2^-shift` for an integral shift is an exact power of two, so its exponent field carries it
+// directly and the transcendental `exp2` is unnecessary in a per-fragment address decode.
+fn inverse_power_of_two(shift: u32) -> f32 {
+    return bitcast<f32>((127u - (shift & 31u)) << 23u);
+}
+
+fn inverse_power_of_two_pair(shift: vec2<u32>) -> vec2<f32> {
+    return bitcast<vec2<f32>>((vec2<u32>(127u) - (shift & vec2<u32>(31u))) << vec2<u32>(23u));
+}
+
 // A grid exposes the upper-left rectangle while retaining its original neighbouring texels.
 fn texture_uv_scale(reference: u32) -> f32 {
-    return exp2(-f32((reference >> GPU_TEXTURE_GRID_SHIFT) & TERRAIN_QUAD_SHIFT_MASK));
+    return inverse_power_of_two((reference >> GPU_TEXTURE_GRID_SHIFT) & TERRAIN_QUAD_SHIFT_MASK);
 }
 
 // Models scale their authored UV rectangle without repeating greedy cube coordinates.
@@ -139,5 +149,5 @@ fn texture_gradient_scale(reference: u32) -> vec2<f32> {
         (reference >> GPU_TEXTURE_WIDTH_SHIFT) & GPU_TEXTURE_SIZE_EXPONENT_MASK,
         (reference >> GPU_TEXTURE_HEIGHT_SHIFT) & GPU_TEXTURE_SIZE_EXPONENT_MASK,
     );
-    return exp2(-vec2<f32>(shift));
+    return inverse_power_of_two_pair(shift);
 }

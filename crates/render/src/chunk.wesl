@@ -85,7 +85,12 @@ struct VertexOutput {
     @location(5) @interpolate(flat) biome_record: u32,
     @location(6) @interpolate(flat) next_texture: u32,
     @location(7) @interpolate(flat) frame_blend: f32,
+    // A quad's origin is the same for all of its vertices, so the ordinary path rides it as one
+    // flat triple and reconstructs world position with a single add instead of interpolating it.
+    @if(ENHANCED)
     @location(8) world_position: vec3<f32>,
+    @if(!ENHANCED)
+    @location(8) @interpolate(flat) chunk_origin: vec3<f32>,
     // Only Enhanced shading reads the baked lightmap colour; vanilla samples the
     // native table from `native_light_levels` per fragment.
     @if(ENHANCED)
@@ -105,6 +110,15 @@ struct VertexOutput {
     // Cinnabar masks: inverted glow and emissive references (zero names none) and strength bits.
     @if(!ENHANCED)
     @location(13) @interpolate(flat) masks: vec3<u32>,
+}
+
+/// World position of a fragment: interpolated directly when Enhanced displaces vertices, and
+/// reconstructed from the quad's flat origin otherwise.
+fn fragment_world_position(in: VertexOutput) -> vec3<f32> {
+    @if(ENHANCED)
+    return in.world_position;
+    @if(!ENHANCED)
+    return in.local_position + in.chunk_origin;
 }
 
 fn quad_corner(face: u32, corner: u32, origin: vec3<f32>, width: f32, height: f32) -> vec3<f32> {
@@ -454,7 +468,10 @@ fn sealed_cube_vertex(vertex_index: u32, instance_index: u32, seal_pixels: f32) 
     out.local_position = local_position;
     out.biome_record = u32(cube.chunk_origin.w);
     out.next_texture = animation_sample.next_texture;
+    @if(ENHANCED)
     out.world_position = world_position;
+    @if(!ENHANCED)
+    out.chunk_origin = vec3<f32>(cube.chunk_origin.xyz);
     let ao = material_ambient_occlusion(light_ao_factor((light_sample >> 8u) & 7u), material.flags);
     let dimming = material_face_shade(face_normal(face), (light_sample & 2048u) != 0u, material.flags);
     @if(ENHANCED)
@@ -520,7 +537,7 @@ fn sealed_cube_vertex(vertex_index: u32, instance_index: u32, seal_pixels: f32) 
     out.uv = greedy_uv(face, corner_position + moved, width, height, uv_flags);
     @if(!ENHANCED_SHADOW)
     out.local_position += shift;
-    @if(!ENHANCED_SHADOW)
+    @if(!ENHANCED_SHADOW && ENHANCED)
     out.world_position += shift;
     return out;
 }
@@ -730,7 +747,19 @@ fn native_cube_colour(
     texture: vec4<f32>, flags: u32, tint_gamma: vec3<f32>,
     ao_face: f32, lightmap_gamma: vec3<f32>, fog_gamma: vec3<f32>, fog_amount: f32,
 ) -> vec4<f32> {
-    return native_masked_cube_colour(texture, flags, tint_gamma, ao_face, lightmap_gamma, fog_gamma, fog_amount, CubeMasks(vec3(0.0), 0.0));
+    // Zero masks make both `mix` calls the identity, so the lit product is formed directly
+    // rather than blending toward 1.0 twice and adding a zero glow.
+    let overlay = material_uses_overlay_mask(flags);
+    let masked_tint = select(tint_gamma, mix(vec3(1.0), tint_gamma, texture.a), overlay);
+    let lit_gamma = ((texture.rgb * masked_tint) * ao_face) * lightmap_gamma;
+    let fogged = mix(lit_gamma, fog_gamma, fog_amount);
+    let alpha = select(texture.a, 1.0, overlay || material_uses_native_leaf_colour(flags));
+    @if(NATIVE_GAMMA_BLEND)
+    return vec4(fogged, alpha);
+    @if(!NATIVE_GAMMA_BLEND)
+    let colour = tint_to_linear(vec4(fogged, 1.0)).rgb;
+    @if(!NATIVE_GAMMA_BLEND)
+    return vec4(colour, alpha);
 }
 
 // `native_cube_colour` with a face's Cinnabar masks applied.
@@ -903,7 +932,7 @@ in: VertexOutput) -> vec3<f32> {
             in.material_flags,
             in.biome_record,
             in.local_position - quad_shape_normal(in.quad_shape) * 0.001,
-            round(in.world_position - in.local_position),
+            in.chunk_origin,
         ).rgb;
     }
     return tint_gamma;
@@ -934,22 +963,38 @@ fn shade_cube(in: VertexOutput, sampled: vec4<f32>, uv: vec2<f32>, uv_dx: vec2<f
     @if(ENHANCED)
     return vec4(apply_distance_fog(shaded, in.world_position), colour.a);
     @if(!ENHANCED)
+    let world = fragment_world_position(in);
+    @if(!ENHANCED)
     let tint_gamma = ordinary_cube_tint_gamma(in);
     @if(!ENHANCED)
-    let masks = cube_masks(in, uv, uv_dx, uv_dy);
+    let lightmap = point_lit_terrain_light_colour(in.native_light_levels, world);
     @if(!ENHANCED)
-    let native_colour = native_masked_cube_colour(
+    let fog_amount = distance_fog_amount(world);
+    // A face with no Cinnabar masks takes the plain product: the emissive mixes collapse to
+    // their inputs, so forming them would add two mixes and an add to every ordinary fragment.
+    @if(!ENHANCED)
+    if (in.masks.x == 0u && in.masks.y == 0u) {
+        return native_cube_colour(
+            sampled,
+            in.material_flags,
+            tint_gamma,
+            in.native_ao_face,
+            lightmap,
+            atmosphere.fog_gamma.rgb,
+            fog_amount,
+        );
+    }
+    @if(!ENHANCED)
+    return native_masked_cube_colour(
         sampled,
         in.material_flags,
         tint_gamma,
         in.native_ao_face,
-        point_lit_terrain_light_colour(in.native_light_levels, in.world_position),
+        lightmap,
         atmosphere.fog_gamma.rgb,
-        distance_fog_amount(in.world_position),
-        masks,
+        fog_amount,
+        cube_masks(in, uv, uv_dx, uv_dy),
     );
-    @if(!ENHANCED)
-    return native_colour;
 }
 
 // Alpha-tested terrain depth; opaque texels cast independently of baked light.

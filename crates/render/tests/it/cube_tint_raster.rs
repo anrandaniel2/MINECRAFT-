@@ -176,6 +176,12 @@ fn source_with(reference: bool, definitions: &[&str], lightmap: u32) -> String {
             .expect("cube shade helper");
         *shade = replacement.global_declarations.remove(0);
     }
+    // Either feature split perturbs the interpolated position the reference shades with.
+    let shift = if definitions.contains(&"ENHANCED") {
+        "out.world_position.x += interpolation_error;"
+    } else {
+        "out.local_position.x += interpolation_error;"
+    };
     let mut source = shader_source::standalone(&module.to_string(), definitions).replace(
         "@group(1) @binding(0)",
         &format!("@group(0) @binding({lightmap})"),
@@ -189,7 +195,8 @@ fn source_with(reference: bool, definitions: &[&str], lightmap: u32) -> String {
                     .join(", "),
             )
             .replace("COLUMNS", &format!("{COLUMNS}.0"))
-            .replace("ROWS", &format!("{ROWS}.0")),
+            .replace("ROWS", &format!("{ROWS}.0"))
+            .replace("WORLD_POSITION_SHIFT", shift),
     );
     source
 }
@@ -1049,7 +1056,7 @@ const VERTEX: &str = r#"
     let corner = indices[index % 6u];
     var out = cube_vertex(quad * 4u + corner, quad);
     let interpolation_error = 1.0 / 32768.0;
-    out.world_position.x += interpolation_error;
+    WORLD_POSITION_SHIFT
     let cell = vec2(f32(quad % u32(COLUMNS)), f32(quad / u32(COLUMNS)));
     let position = (cell + corners[corner]) / vec2(COLUMNS, ROWS);
     out.clip_position = vec4(position * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.5, 1.0);
@@ -1060,6 +1067,11 @@ const VERTEX: &str = r#"
 const REFERENCE_SHADE: &str = r#"
 // Resolves each covered pixel's owning block before the existing native colour transfer.
 fn shade_cube(in: VertexOutput, sampled: vec4<f32>, uv_dx: vec2<f32>, uv_dy: vec2<f32>) -> vec4<f32> {
+    var world = vec3(0.0);
+    @if(ENHANCED)
+    world = in.world_position;
+    @if(!ENHANCED)
+    world = in.local_position + in.chunk_origin;
     var tint_gamma = vec3(1.0);
     let tint_kind = in.material_flags & 0x30u;
     if (tint_kind != 0u) {
@@ -1076,9 +1088,9 @@ fn shade_cube(in: VertexOutput, sampled: vec4<f32>, uv_dx: vec2<f32>, uv_dy: vec
         in.material_flags,
         tint_gamma,
         in.native_ao_face,
-        point_lit_terrain_light_colour(in.native_light_levels, in.world_position),
+        point_lit_terrain_light_colour(in.native_light_levels, world),
         atmosphere.fog_gamma.rgb,
-        distance_fog_amount(in.world_position),
+        distance_fog_amount(world),
     );
     return native_colour;
 }
