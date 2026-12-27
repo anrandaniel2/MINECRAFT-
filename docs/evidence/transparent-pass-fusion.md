@@ -60,15 +60,33 @@ Far terrain and the block-entity passes *could* move into the opaque pass, since
 both are ordinary depth-tested draws; the shadow technique is the one that pins the
 order.
 
+## Why the depth-attachment rework does not work either
+
+The obvious repair is to draw the shadow hull with the hardware depth test instead of
+reading the surface depth. For a convex volume that needs the front and back face
+crossings combined per pixel, which needs a stencil plane on the *world* depth. The
+world depth has none:
+
+- `CORE_3D_DEPTH_FORMAT` is `Depth32Float` and is referenced by 53 files.
+- Bevy owns `ViewDepthStencilTexture`; nothing in this repository inserts it.
+- `frame_generation` validates its input depth as single-sampled `Depth32Float` with
+  finite reversed depth (`frame_generation.rs`), and that reversed float depth is what
+  keeps a 10-chunk view free of z-fighting.
+
+Adding a stencil plane therefore means replacing Bevy's view depth and every pipeline
+that matches it, and losing float precision that frame generation depends on. Marking
+shadows in a stencil is not available at a price this change can pay.
+
 ## What would unblock it
 
-1. **Rewrite entity shadows without sampling scene depth** — mark volumes with a
-   hardware depth test against the attached scene depth instead of a stencil plus a
-   depth texture read. Then the whole tail (far terrain, block entities, shadows,
-   sorted transparency) can be one pass. This is the actual prerequisite, and it is
-   a rendering-technique change, not a plumbing change.
+1. **Draw shadows as vanilla-shaped flat decals** — a quad at the caster's feet,
+  depth-tested `GreaterEqual` with no depth write and no depth read. That needs no
+  stencil plane: the current `NotEqual`/`Replace` mask exists only to stop two volumes
+  darkening one sample twice, and overlapping decals blending twice is what vanilla
+  itself does. Visible change: shadows stop hugging terrain contours and become the
+  flat discs vanilla draws. Permission needed.
 2. **Accept shadows over water** and fuse transparency into the opaque pass with the
-   per-range replay. Cheaper, visible, needs the owner's permission.
+  per-range replay. Cheaper, visible, needs the owner's permission.
 
 ## Consequence for the frame budget
 
