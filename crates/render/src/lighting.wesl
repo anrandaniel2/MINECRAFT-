@@ -121,6 +121,11 @@ struct PointLightUniform {
     radii: array<vec4<f32>, 2>,
 }
 @group(1) @binding(2) var<uniform> world_point_light: PointLightUniform;
+// The byte-truncated lightmap as a clamp-to-edge, linearly filtered 16x16 image. Sampling it at
+// `levels / 15` lands on the same texel grid and the same blend weights the table's own bilinear
+// formed by hand, and the hardware interpolator does the four fetches and six mixes for free.
+@group(1) @binding(3) var native_light_texture: texture_2d<f32>;
+@group(1) @binding(4) var native_light_sampler: sampler;
 
 // Returns the brightest smooth block-light level contributed by any source.
 // `CINNABAR_TERRAIN_ABLATE=point_light` compiles the terrain fragment without the source loop.
@@ -158,9 +163,13 @@ fn light_colour(sample: u32) -> vec3<f32> {
     return world_lightmap.raw[sample & 255u].rgb;
 }
 
-// Native consumers read the byte-truncated table prepared once at upload.
+// Native consumers read the byte-truncated table prepared once at upload. `+ 0.5` puts the
+// coordinate on a texel centre, so a filtered sample returns that entry unblended.
 fn native_light_texel(sample: u32) -> vec3<f32> {
-    return world_lightmap.native[sample & 255u].rgb;
+    let block = f32(sample & 15u);
+    let sky = f32((sample >> 4u) & 15u);
+    let centre = vec2((block + 0.5) / 16.0, (sky + 0.5) / 16.0);
+    return textureSampleLevel(native_light_texture, native_light_sampler, centre, 0.0).rgb;
 }
 
 // Current terrain emitters pack two four-bit levels. Installed near-version
@@ -182,53 +191,21 @@ fn terrain_light_colour(levels: vec2<f32>) -> vec3<f32> {
     return full_terrain_light_colour(levels);
 }
 
-// The bilinear below forms its own indices from two four-bit levels, so every index is already
-// inside the table and the accessor it needs no mask; `native_light_texel` keeps the mask for
-// callers that hold an arbitrary sample.
-fn native_light_texel_bilinear(index: u32) -> vec3<f32> {
-    return world_lightmap.native[index].rgb;
-}
-
 @if(!ABLATE_LIGHTMAP)
 fn full_terrain_light_colour(levels: vec2<f32>) -> vec3<f32> {
-    let last = TERRAIN_LIGHTMAP_SIDE - 1u;
-    let coordinate = clamp(levels * (f32(TERRAIN_LIGHTMAP_SIDE) / f32(last)) - vec2(0.5), vec2(0.0), vec2(f32(last)));
-    let lower = vec2<u32>(floor(coordinate));
-    let upper = min(lower + vec2(1u), vec2(last));
-    let fraction = coordinate - vec2<f32>(lower);
-    return mix(
-        mix(native_light_texel_bilinear(lower.x | (lower.y << 4u)), native_light_texel_bilinear(upper.x | (lower.y << 4u)), fraction.x),
-        mix(native_light_texel_bilinear(lower.x | (upper.y << 4u)), native_light_texel_bilinear(upper.x | (upper.y << 4u)), fraction.x),
-        fraction.y,
-    );
+    // One filtered fetch replaces four table reads and six mixes: sixteen texels span levels
+    // 0..15, so `levels / 15` with clamp-to-edge addressing is the same coordinate the hand
+    // bilinear clamped, and the filter weights are the same ones it mixed.
+    return textureSampleLevel(native_light_texture, native_light_sampler, levels / f32(TERRAIN_LIGHTMAP_SIDE - 1u), 0.0).rgb;
 }
 
-// A point light that beats the baked block level needs two responses from the same table, and
-// they differ only along block light. The sky axis, its two texel rows and its blend factor are
-// therefore identical for both, so a lit fragment now forms them once instead of twice.
+// A point light that beats the baked block level needs two responses from the same image, and
+// they differ only along block light, so the second coordinate reuses the first one's sky axis.
 @if(!ABLATE_LIGHTMAP)
 fn terrain_light_colour_pair(levels: vec2<f32>, block_level: f32) -> vec3<f32> {
-    let last = TERRAIN_LIGHTMAP_SIDE - 1u;
-    let scale = f32(TERRAIN_LIGHTMAP_SIDE) / f32(last);
-    let block = vec2(clamp(levels.x * scale - 0.5, 0.0, f32(last)), clamp(block_level * scale - 0.5, 0.0, f32(last)));
-    let sky = clamp(levels.y * scale - 0.5, 0.0, f32(last));
-    let lower_block = min(vec2<u32>(floor(block)), vec2(last));
-    let upper_block = min(lower_block + vec2(1u), vec2(last));
-    let fraction_block = block - vec2<f32>(lower_block);
-    let lower_sky = min(u32(sky), last);
-    let upper_sky = min(lower_sky + 1u, last);
-    let fraction_sky = sky - f32(lower_sky);
-    let rows = vec2(lower_sky << 4u, upper_sky << 4u);
-    let base = mix(
-        mix(native_light_texel_bilinear(lower_block.x | rows.x), native_light_texel_bilinear(upper_block.x | rows.x), fraction_block.x),
-        mix(native_light_texel_bilinear(lower_block.x | rows.y), native_light_texel_bilinear(upper_block.x | rows.y), fraction_block.x),
-        fraction_sky,
-    );
-    let dynamic = mix(
-        mix(native_light_texel_bilinear(lower_block.y | rows.x), native_light_texel_bilinear(upper_block.y | rows.x), fraction_block.y),
-        mix(native_light_texel_bilinear(lower_block.y | rows.y), native_light_texel_bilinear(upper_block.y | rows.y), fraction_block.y),
-        fraction_sky,
-    );
+    let scale = f32(TERRAIN_LIGHTMAP_SIDE - 1u);
+    let base = textureSampleLevel(native_light_texture, native_light_sampler, levels / scale, 0.0).rgb;
+    let dynamic = textureSampleLevel(native_light_texture, native_light_sampler, vec2(block_level, levels.y) / scale, 0.0).rgb;
     return point_light_tinted_extra(base, dynamic);
 }
 

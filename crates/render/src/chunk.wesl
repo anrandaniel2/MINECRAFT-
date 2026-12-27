@@ -659,10 +659,14 @@ fn distance_fog_amount(world_position: vec3<f32>) -> f32 {
 
 @if(!ABLATE_FOG)
 fn full_distance_fog_amount(world_position: vec3<f32>) -> f32 {
-    let distance_to_camera = distance(world_position, view.world_position);
+    let start = atmosphere.fog_color_start.w;
+    let offset = world_position - view.world_position;
+    let squared = dot(offset, offset);
+    // Inside the fog start the amount is zero, which retires the square root and the divide for
+    // every near fragment. A negative start would make the ratio positive there, so it is excluded.
+    if (start >= 0.0 && squared <= start * start) { return 0.0; }
     return clamp(
-        (distance_to_camera - atmosphere.fog_color_start.w)
-            / max(atmosphere.fog_end_time.x - atmosphere.fog_color_start.w, 0.0001),
+        (sqrt(squared) - start) / max(atmosphere.fog_end_time.x - start, 0.0001),
         0.0,
         1.0,
     );

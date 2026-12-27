@@ -1,4 +1,10 @@
 use crate::queue_writes::ProfiledQueue as _;
+use bevy::render::render_resource::{
+    AddressMode, BindingResource, Extent3d, FilterMode, Sampler, SamplerBindingType,
+    SamplerDescriptor, TexelCopyBufferLayout, TexelCopyTextureInfo, Texture, TextureDataOrder,
+    TextureDescriptor, TextureDimension, TextureFormat, TextureSampleType, TextureUsages,
+    TextureView, TextureViewDescriptor, TextureViewDimension,
+};
 use bevy::prelude::IntoScheduleConfigs;
 use bevy::{
     asset::{load_internal_asset, uuid_handle},
@@ -135,6 +141,82 @@ fn finite_position(value: f32) -> f32 {
     if value.is_finite() { value } else { 0.0 }
 }
 
+/// Side of the byte-truncated lightmap image, in texels. One texel per block and sky level.
+const LIGHTMAP_SIDE: u32 = 16;
+
+/// The byte-truncated lightmap as a filtered image, so the four fetches and six mixes the
+/// shader used to perform per lookup become one hardware-interpolated sample.
+struct LightmapTexture {
+    texture: Texture,
+    view: TextureView,
+    sampler: Sampler,
+}
+
+impl LightmapTexture {
+    fn new(device: &RenderDevice, queue: &RenderQueue, image: &[u8; 1024]) -> Self {
+        let size = Extent3d {
+            width: LIGHTMAP_SIDE,
+            height: LIGHTMAP_SIDE,
+            depth_or_array_layers: 1,
+        };
+        let texture = device.create_texture_with_data(
+            queue,
+            &TextureDescriptor {
+                label: Some("world native lightmap"),
+                size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: TextureFormat::Rgba8Unorm,
+                usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+                view_formats: &[],
+            },
+            TextureDataOrder::LayerMajor,
+            image,
+        );
+        let view = texture.create_view(&TextureViewDescriptor::default());
+        let sampler = device.create_sampler(&SamplerDescriptor {
+            label: Some("native lightmap sampler"),
+            address_mode_u: AddressMode::ClampToEdge,
+            address_mode_v: AddressMode::ClampToEdge,
+            address_mode_w: AddressMode::ClampToEdge,
+            mag_filter: FilterMode::Linear,
+            min_filter: FilterMode::Linear,
+            mipmap_filter: FilterMode::Nearest,
+            lod_min_clamp: 0.0,
+            lod_max_clamp: 0.0,
+            ..default()
+        });
+        Self {
+            texture,
+            view,
+            sampler,
+        }
+    }
+
+    fn write(&self, queue: &RenderQueue, image: &[u8; 1024]) {
+        queue.profiled_write_texture(
+            TexelCopyTextureInfo {
+                texture: &self.texture,
+                mip_level: 0,
+                origin: default(),
+                aspect: default(),
+            },
+            image,
+            TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(LIGHTMAP_SIDE * 4),
+                rows_per_image: Some(LIGHTMAP_SIDE),
+            },
+            Extent3d {
+                width: LIGHTMAP_SIDE,
+                height: LIGHTMAP_SIDE,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+}
+
 #[derive(Resource)]
 pub(crate) struct LightmapGpu {
     buffer: Buffer,
@@ -143,6 +225,7 @@ pub(crate) struct LightmapGpu {
     atmosphere: Buffer,
     point_light: Buffer,
     point_light_input: PointLightUniform,
+    lightmap: LightmapTexture,
 }
 
 /// Describes group one shared by every ordinary lit world pipeline.
@@ -182,6 +265,22 @@ pub(crate) fn layout() -> BindGroupLayoutDescriptor {
                         std::mem::size_of::<PointLightUniform>() as u64
                     ),
                 },
+                count: None,
+            },
+            BindGroupLayoutEntry {
+                binding: 3,
+                visibility: ShaderStages::VERTEX_FRAGMENT,
+                ty: BindingType::Texture {
+                    sample_type: TextureSampleType::Float { filterable: true },
+                    view_dimension: TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            BindGroupLayoutEntry {
+                binding: 4,
+                visibility: ShaderStages::VERTEX_FRAGMENT,
+                ty: BindingType::Sampler(SamplerBindingType::Filtering),
                 count: None,
             },
         ],
@@ -254,13 +353,11 @@ fn prepare(
     atmosphere: Option<Res<crate::atmosphere_render::AtmosphereGpu>>,
 ) {
     let inputs = world_lightmap_inputs(&input, &fullbright);
+    let table = LightmapUniform::new(light_table(inputs));
     if let Some(mut gpu) = gpu {
         if gpu.inputs != inputs {
-            queue.profiled_write_buffer(
-                &gpu.buffer,
-                0,
-                bytemuck::bytes_of(&LightmapUniform::new(light_table(inputs))),
-            );
+            queue.profiled_write_buffer(&gpu.buffer, 0, bytemuck::bytes_of(&table));
+            gpu.lightmap.write(&queue, &table.native_image());
             gpu.inputs = inputs;
         }
         let mut bind_group_changed = false;
@@ -286,15 +383,17 @@ fn prepare(
                 &gpu.buffer,
                 &gpu.atmosphere,
                 &gpu.point_light,
+                &gpu.lightmap,
             );
         }
         return;
     }
     let buffer = device.create_buffer_with_data(&BufferInitDescriptor {
         label: Some("world RGB lightmap"),
-        contents: bytemuck::bytes_of(&LightmapUniform::new(light_table(inputs))),
+        contents: bytemuck::bytes_of(&table),
         usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
     });
+    let lightmap = LightmapTexture::new(&device, &queue, &table.native_image());
     let atmosphere = atmosphere.map(|gpu| gpu.buffer.clone()).unwrap_or_else(|| {
         device.create_buffer_with_data(&BufferInitDescriptor {
             label: Some("fallback world atmosphere"),
@@ -308,7 +407,7 @@ fn prepare(
         contents: bytemuck::bytes_of(&point_light_uniform),
         usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
     });
-    let bind_group = bind_group(&device, &cache, &buffer, &atmosphere, &point_light);
+    let bind_group = bind_group(&device, &cache, &buffer, &atmosphere, &point_light, &lightmap);
     commands.insert_resource(LightmapGpu {
         buffer,
         bind_group,
@@ -316,6 +415,7 @@ fn prepare(
         atmosphere,
         point_light,
         point_light_input: point_light_uniform,
+        lightmap,
     });
 }
 
@@ -341,6 +441,7 @@ fn bind_group(
     light: &Buffer,
     atmosphere: &Buffer,
     point_light: &Buffer,
+    lightmap: &LightmapTexture,
 ) -> BindGroup {
     device.create_bind_group(
         "world lighting and fog",
@@ -357,6 +458,14 @@ fn bind_group(
             BindGroupEntry {
                 binding: 2,
                 resource: point_light.as_entire_binding(),
+            },
+            BindGroupEntry {
+                binding: 3,
+                resource: BindingResource::TextureView(&lightmap.view),
+            },
+            BindGroupEntry {
+                binding: 4,
+                resource: BindingResource::Sampler(&lightmap.sampler),
             },
         ],
     )

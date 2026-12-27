@@ -20,6 +20,26 @@ impl LightmapUniform {
         });
         Self { raw, native }
     }
+
+    /// The byte-truncated table as a 16x16 RGBA8 image, row `sky`, column `block`.
+    ///
+    /// Each entry is already a multiple of one 1/255 step, so storing it as an eight-bit texel
+    /// is exact. A linear filter with clamp-to-edge addressing then reproduces the table's own
+    /// bilinear interpolation in hardware, which is what vanilla's lightmap texture does.
+    pub fn native_image(&self) -> [u8; 16 * 16 * 4] {
+        let mut image = [0u8; 16 * 16 * 4];
+        for sky in 0..16 {
+            for block in 0..16 {
+                let texel = self.native[block | (sky << 4)];
+                let offset = (sky * 16 + block) * 4;
+                for channel in 0..4 {
+                    let level = (texel[channel].clamp(0.0, 1.0) * 255.0).round();
+                    image[offset + channel] = level as u8;
+                }
+            }
+        }
+        image
+    }
 }
 
 /// Inputs to the classic light texture builder, before material color conversion.
