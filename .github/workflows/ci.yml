@@ -129,9 +129,6 @@ jobs:
           PY
 
   preflight:
-    permissions:
-      contents: read
-      pull-requests: write
     needs: changes
     if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-latest
@@ -154,8 +151,7 @@ jobs:
         with:
           components: rustfmt
       - name: Check formatting
-        shell: bash
-        run: cargo fmt --check > /tmp/diag-fmt.log 2>&1
+        run: cargo fmt --check
       - name: Restore Rust build cache
         uses: ./.github/actions/build-cache
       - name: Plan affected checks
@@ -165,8 +161,7 @@ jobs:
         run: cargo run -p devtool --locked -- ci-plan --base HEAD^1 | tee -a "$GITHUB_OUTPUT"
       - name: Enforce architecture boundaries
         if: ${{ !cancelled() }}
-        shell: bash
-        run: cargo run -p architecture --locked -- check --root . --policy tools/architecture/policy.toml 2> >(tee /tmp/diag-arch.log >&2)
+        run: cargo run -p architecture --locked -- check --root . --policy tools/architecture/policy.toml
       - name: Check the wgpu fork pin is on its release branch
         if: ${{ !cancelled() }}
         env:
@@ -179,31 +174,7 @@ jobs:
         run: python3 .github/scripts/bevy_fork_pin.py Cargo.toml
 
   # Full runs retain every diagnostic and cache writer even when preflight fails.
-      # Temporary while CI logs are unreachable: a failing job reports its own diagnostics.
-      - name: Report diagnostics
-        if: failure()
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          {
-            echo "Diagnostics from `${{ github.job }}` at `${{ github.sha }}`."
-            echo '```'
-            for log in /tmp/diag-test.log /tmp/diag-fmt.log /tmp/diag-arch.log /tmp/diag-build.log /tmp/diag-lint.log /tmp/diag-offby.log; do
-              [ -f "$log" ] || continue
-              echo "== $log =="
-              tail -c 50000 "$log"
-              echo
-            done
-            echo '```'
-          } > /tmp/report.md
-          if [ -z "${{ github.event.pull_request.number }}" ]; then exit 0; fi
-          gh pr comment "${{ github.event.pull_request.number }}" \
-            --repo "${{ github.repository }}" --body-file /tmp/report.md
   verify:
-    permissions:
-      contents: read
-      pull-requests: write
     needs: [changes, preflight]
     if: >-
       !cancelled() && needs.changes.result == 'success'
@@ -240,21 +211,20 @@ jobs:
       # Whole-workspace builds match the cached features, so only affected crates are linted.
       - name: Lint Rust workspace
         if: ${{ !cancelled() }}
-        shell: bash
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings 2> >(tee /tmp/diag-lint.log >&2)
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Lint off-by-default features
         if: ${{ !cancelled() }}
         run: |
           affected() { [ "$FULL" = true ] || [[ " $AFFECTED " == *" $1 "* ]]; }
           if affected render; then
-            cargo clippy -p render --features enhanced --all-targets --locked -- -D warnings 2> >(tee -a /tmp/diag-offby.log >&2)
+            cargo clippy -p render --features enhanced --all-targets --locked -- -D warnings
           fi
           if affected cinnabar; then
-            cargo clippy -p cinnabar --features enhanced,developer-control,tracy --locked -- -D warnings 2> >(tee -a /tmp/diag-offby.log >&2)
-            cargo clippy -p cinnabar --features reports --tests --locked -- -D warnings 2> >(tee -a /tmp/diag-offby.log >&2)
+            cargo clippy -p cinnabar --features enhanced,developer-control,tracy --locked -- -D warnings
+            cargo clippy -p cinnabar --features reports --tests --locked -- -D warnings
           fi
           if affected ui-snapshot; then
-            cargo clippy -p ui-snapshot --features test-support --all-targets --locked -- -D warnings 2> >(tee -a /tmp/diag-offby.log >&2)
+            cargo clippy -p ui-snapshot --features test-support --all-targets --locked -- -D warnings
           fi
       - name: Test developer control adapters
         if: ${{ !cancelled() && (env.FULL == 'true' || contains(format(' {0} ', env.AFFECTED), ' cinnabar ')) }}
@@ -269,27 +239,6 @@ jobs:
         if: ${{ !cancelled() }}
         run: bash scripts/tests/acceptance_test.sh
 
-      # Temporary while CI logs are unreachable: a failing job reports its own diagnostics.
-      - name: Report diagnostics
-        if: failure()
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          {
-            echo "Diagnostics from `${{ github.job }}` at `${{ github.sha }}`."
-            echo '```'
-            for log in /tmp/diag-build.log /tmp/diag-lint.log /tmp/diag-offby.log; do
-              [ -f "$log" ] || continue
-              echo "== $log =="
-              tail -c 50000 "$log"
-              echo
-            done
-            echo '```'
-          } > /tmp/report.md
-          if [ -z "${{ github.event.pull_request.number }}" ]; then exit 0; fi
-          gh pr comment "${{ github.event.pull_request.number }}" \
-            --repo "${{ github.repository }}" --body-file /tmp/report.md
   browser:
     name: Browser target and JavaScript edges
     needs: changes
@@ -313,7 +262,6 @@ jobs:
     permissions:
       contents: read
       actions: write
-      pull-requests: write
     name: Rust tests (${{ matrix.os }})
     needs: [changes, preflight]
     if: >-
@@ -364,7 +312,6 @@ jobs:
         run: >-
           cargo nextest run --workspace --locked --no-run ${{ runner.os == 'Linux' && '--timings' || '' }}
           --cargo-message-format json-render-diagnostics > "$RUNNER_TEMP/cargo-units.jsonl"
-          2> >(tee /tmp/diag-build.log >&2)
       # Linux lints in `verify`.
       - name: Lint Rust workspace
         id: lint
@@ -391,16 +338,7 @@ jobs:
       - name: Test affected Rust packages
         if: ${{ !cancelled() }}
         shell: bash
-        run: |
-          status=0
-          cargo nextest run --workspace -E "$TESTS" --locked --no-fail-fast --no-tests=warn > /tmp/diag-test.log 2>&1 || status=$?
-          if [ $status -ne 0 ]; then
-            sed -e 's/\x1b\[[0-9;]*m//g' /tmp/diag-test.log \
-              | grep -aE 'FAIL|Summary|panicked at|failures:' \
-              | head -40 \
-              | while IFS= read -r line; do echo "::error::$line"; done
-          fi
-          exit $status
+        run: cargo nextest run --workspace -E "$TESTS" --locked --no-fail-fast --no-tests=warn
       - name: Upload Linux test build timings
         if: ${{ !cancelled() && runner.os == 'Linux' }}
         uses: actions/upload-artifact@v7
@@ -426,28 +364,6 @@ jobs:
             ${{ steps.build-tests.outcome == 'success' && steps.lint.outcome == 'success'
             && format('{0}/cargo-units.jsonl', runner.temp) || '' }}
 
-      # Temporary while CI logs are unreachable: a failing job reports its own diagnostics.
-      - name: Report diagnostics
-        if: failure()
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          {
-            echo "Diagnostics from `${{ github.job }}` at `${{ github.sha }}`."
-            echo '```'
-            for log in /tmp/diag-build.log /tmp/diag-lint.log /tmp/diag-offby.log; do
-              [ -f "$log" ] || continue
-              echo "== $log =="
-              tail -c 50000 "$log"
-              echo
-            done
-            echo '```'
-          } > /tmp/report.md
-          body=$(wc -c < /tmp/report.md)
-          if [ "$body" -le 3 ]; then exit 0; fi
-          gh pr comment "${{ github.event.pull_request.number }}" \
-            --repo "${{ github.repository }}" --body-file /tmp/report.md
   go:
     permissions:
       contents: read

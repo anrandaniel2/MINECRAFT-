@@ -179,6 +179,13 @@ fn terrain_light_colour(levels: vec2<f32>) -> vec3<f32> {
     return full_terrain_light_colour(levels);
 }
 
+// The bilinear below forms its own indices from two four-bit levels, so every index is already
+// inside the table and the accessor it needs no mask; `native_light_texel` keeps the mask for
+// callers that hold an arbitrary sample.
+fn native_light_texel_bilinear(index: u32) -> vec3<f32> {
+    return world_lightmap.native[index].rgb;
+}
+
 @if(!ABLATE_LIGHTMAP)
 fn full_terrain_light_colour(levels: vec2<f32>) -> vec3<f32> {
     let last = TERRAIN_LIGHTMAP_SIDE - 1u;
@@ -187,10 +194,39 @@ fn full_terrain_light_colour(levels: vec2<f32>) -> vec3<f32> {
     let upper = min(lower + vec2(1u), vec2(last));
     let fraction = coordinate - vec2<f32>(lower);
     return mix(
-        mix(native_light_texel(lower.x | (lower.y << 4u)), native_light_texel(upper.x | (lower.y << 4u)), fraction.x),
-        mix(native_light_texel(lower.x | (upper.y << 4u)), native_light_texel(upper.x | (upper.y << 4u)), fraction.x),
+        mix(native_light_texel_bilinear(lower.x | (lower.y << 4u)), native_light_texel_bilinear(upper.x | (lower.y << 4u)), fraction.x),
+        mix(native_light_texel_bilinear(lower.x | (upper.y << 4u)), native_light_texel_bilinear(upper.x | (upper.y << 4u)), fraction.x),
         fraction.y,
     );
+}
+
+// A point light that beats the baked block level needs two responses from the same table, and
+// they differ only along block light. The sky axis, its two texel rows and its blend factor are
+// therefore identical for both, so a lit fragment now forms them once instead of twice.
+@if(!ABLATE_LIGHTMAP)
+fn terrain_light_colour_pair(levels: vec2<f32>, block_level: f32) -> vec3<f32> {
+    let last = TERRAIN_LIGHTMAP_SIDE - 1u;
+    let scale = f32(TERRAIN_LIGHTMAP_SIDE) / f32(last);
+    let block = vec2(clamp(levels.x * scale - 0.5, 0.0, f32(last)), clamp(block_level * scale - 0.5, 0.0, f32(last)));
+    let sky = clamp(levels.y * scale - 0.5, 0.0, f32(last));
+    let lower_block = min(vec2<u32>(floor(block)), vec2(last));
+    let upper_block = min(lower_block + vec2(1u), vec2(last));
+    let fraction_block = block - vec2<f32>(lower_block);
+    let lower_sky = min(u32(sky), last);
+    let upper_sky = min(lower_sky + 1u, last);
+    let fraction_sky = sky - f32(lower_sky);
+    let rows = vec2(lower_sky << 4u, upper_sky << 4u);
+    let base = mix(
+        mix(native_light_texel_bilinear(lower_block.x | rows.x), native_light_texel_bilinear(upper_block.x | rows.x), fraction_block.x),
+        mix(native_light_texel_bilinear(lower_block.x | rows.y), native_light_texel_bilinear(upper_block.x | rows.y), fraction_block.x),
+        fraction_sky,
+    );
+    let dynamic = mix(
+        mix(native_light_texel_bilinear(lower_block.y | rows.x), native_light_texel_bilinear(upper_block.y | rows.x), fraction_block.y),
+        mix(native_light_texel_bilinear(lower_block.y | rows.y), native_light_texel_bilinear(upper_block.y | rows.y), fraction_block.y),
+        fraction_sky,
+    );
+    return point_light_tinted_extra(base, dynamic);
 }
 
 fn point_light_tinted_extra(base: vec3<f32>, dynamic: vec3<f32>) -> vec3<f32> {
@@ -203,9 +239,10 @@ fn point_light_tinted_extra(base: vec3<f32>, dynamic: vec3<f32>) -> vec3<f32> {
 fn point_lit_terrain_light_colour(levels: vec2<f32>, position: vec3<f32>) -> vec3<f32> {
     let block_level = max(levels.x, point_light_block_level(position));
     if (block_level <= levels.x) { return terrain_light_colour(levels); }
-    let base = terrain_light_colour(levels);
-    let dynamic = terrain_light_colour(vec2(block_level, levels.y));
-    return point_light_tinted_extra(base, dynamic);
+    @if(ABLATE_LIGHTMAP)
+    return point_light_tinted_extra(terrain_light_colour(levels), terrain_light_colour(vec2(block_level, levels.y)));
+    @if(!ABLATE_LIGHTMAP)
+    return terrain_light_colour_pair(levels, block_level);
 }
 
 // The first-person hand uses the raw table; interpolate only its new block-light range.
