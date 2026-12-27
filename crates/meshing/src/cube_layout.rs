@@ -160,7 +160,18 @@ impl CubeQuadLayout {
             };
             for (page, end) in ends[slot].into_iter().enumerate() {
                 if end > start {
-                    runs.push((page as u32, start..end));
+                    let page = page as u32;
+                    // Contiguous quads of one page stay one command, just as face runs merge.
+                    let merged = match runs.last_mut() {
+                        Some((last_page, run)) if *last_page == page && run.end == start => {
+                            run.end = end;
+                            true
+                        }
+                        _ => false,
+                    };
+                    if !merged {
+                        runs.push((page, start..end));
+                    }
                 }
                 start = start.max(end);
             }
@@ -412,10 +423,22 @@ mod tests {
     #[test]
     fn face_counts_place_every_quad_on_page_zero() {
         let layout = CubeQuadLayout::from_solid_counts([1; 6]);
-        let runs = layout.page_runs(FaceMask::ALL);
-        assert_eq!(runs.len(), 6);
-        assert!(runs.iter().all(|(page, _)| *page == 0));
+        // One page across every face is a single command, so page grouping costs nothing.
+        assert_eq!(layout.page_runs(FaceMask::ALL), vec![(0, 0..6)]);
         assert!(CubeQuadLayout::default().page_runs(FaceMask::ALL).is_empty());
+    }
+
+    #[test]
+    fn adjacent_pages_stay_separate_and_equal_pages_merge() {
+        let mut counts = [[0_u32; MAX_TEXTURE_PAGES]; 6];
+        counts[Face::NegativeX as usize] = [2, 0, 0, 0, 0];
+        counts[Face::PositiveX as usize] = [1, 0, 0, 0, 0];
+        counts[Face::PositiveZ as usize] = [0, 3, 0, 0, 0];
+        // -X and +X share page zero and merge across faces; +Z keeps its own page.
+        assert_eq!(
+            CubeQuadLayout::from_page_counts(counts).page_runs(FaceMask::ALL),
+            vec![(0, 0..3), (1, 3..6)]
+        );
     }
 
     #[test]

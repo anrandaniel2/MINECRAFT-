@@ -206,6 +206,24 @@ fn world_bindings_are_visible_to_the_stages_that_use_them() {
 }
 
 #[test]
+fn the_page_variant_binds_exactly_the_page_layout() {
+    // The solid program samples one page, so its layout is the opaque one plus that page's two
+    // arrays; anything the shader reads must be visible there.
+    let mut layout = opaque_chunk_bind_group_layout();
+    layout.entries.push(page_texture_layout_entry(
+        crate::material_shader::PAGE_TEXTURE_BINDING,
+    ));
+    layout.entries.push(page_texture_layout_entry(
+        crate::material_shader::PAGE_LEAF_TEXTURE_BINDING,
+    ));
+    crate::shader_test_support::assert_binding_visibility(
+        &crate::shader_source::standalone(include_str!("../../chunk.wesl"), &["PAGE_DRAW_STATE"]),
+        0,
+        &layout,
+    );
+}
+
+#[test]
 fn vertex_terrain_light_reads_the_lighting_group_from_both_stages() {
     // The ordinary variant samples the lightmap and the packed point lights in the vertex
     // stage, so the shared lighting layout must admit every binding either stage uses.
@@ -294,6 +312,15 @@ fn solid_cube_pipeline_culls_back_faces_without_fragment_discards() {
             expected.depth_stencil.as_mut().unwrap().bias = default();
             expected.fragment.as_mut().unwrap().entry_point = fragment.entry_point.clone();
             expected.multisample.alpha_to_coverage_enabled = false;
+            // Solid binds the one page it draws and samples it through its own layout.
+            expected.layout[0] = solid.layout[0].clone();
+            expected.vertex.shader_defs.push("PAGE_DRAW_STATE".into());
+            expected
+                .fragment
+                .as_mut()
+                .unwrap()
+                .shader_defs
+                .push("PAGE_DRAW_STATE".into());
             // Coverage specializes both stages, so solid drops the definition from each.
             expected
                 .vertex

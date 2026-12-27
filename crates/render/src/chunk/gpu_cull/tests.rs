@@ -65,7 +65,7 @@ fn cpu_args(allocation: &GpuChunkAllocation, camera: [f64; 3]) -> [Vec<[u32; 5]>
         solid_indirect_commands(allocation, Some(camera))
             .into_iter()
             .flatten()
-            .map(words)
+            .map(|(_, draw)| words(draw))
             .collect(),
         cutout_indirect_command(allocation)
             .map(words)

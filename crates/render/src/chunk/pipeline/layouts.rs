@@ -96,7 +96,10 @@ impl FromWorld for ChunkPipeline {
             unit_variants,
             unit_supported: false,
             variants: Variants::new(ChunkPipelineSpecializer, descriptor),
-            solid_variants: Variants::new(ChunkPipelineSpecializer, solid_descriptor),
+            solid_variants: Variants::new(
+                ChunkPipelineSpecializer,
+                page_solid_descriptor(solid_descriptor, page_bind_group_layout.clone()),
+            ),
             model_variants: Variants::new(ChunkPipelineSpecializer, model_descriptor),
             transparent_variants: Variants::new(ChunkPipelineSpecializer, transparent_descriptor),
             depth_liquid_variants: Variants::new(ChunkPipelineSpecializer, depth_liquid_descriptor),
@@ -105,6 +108,24 @@ impl FromWorld for ChunkPipeline {
             page_bind_group_layout,
         }
     }
+}
+
+/// Solid cubes sample the one page their draw bound: the same raster state and entry point, with
+/// the page layout and the shader definition that selects the page-shaped sampler.
+fn page_solid_descriptor(
+    mut descriptor: RenderPipelineDescriptor,
+    layout: BindGroupLayoutDescriptor,
+) -> RenderPipelineDescriptor {
+    descriptor.label = Some("packed solid chunk pipeline with one texture page".into());
+    descriptor.layout[0] = layout;
+    descriptor.vertex.shader_defs.push("PAGE_DRAW_STATE".into());
+    descriptor
+        .fragment
+        .as_mut()
+        .expect("solid fragment")
+        .shader_defs
+        .push("PAGE_DRAW_STATE".into());
+    descriptor
 }
 
 /// Reuses all raster state and reconstruction, changing only how the vertex addresses arrive.

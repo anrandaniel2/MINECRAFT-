@@ -56,9 +56,11 @@ pub(in crate::chunk) fn prepare_solid_indirect_batch_draws<'a>(
     active_tint_identity: ChunkBiomeTintIdentity,
 ) -> (
     Vec<DrawIndexedIndirectArgs>,
+    [u32; assets::MAX_TEXTURE_PAGES],
     Vec<(Entity, FrameAllocationIdentity)>,
 ) {
-    let mut commands = Vec::new();
+    let mut per_page: [Vec<DrawIndexedIndirectArgs>; assets::MAX_TEXTURE_PAGES] =
+        std::array::from_fn(|_| Vec::new());
     let mut drawn = Vec::new();
     for (entity, allocation) in allocations {
         let Some(identity) =
@@ -69,10 +71,25 @@ pub(in crate::chunk) fn prepare_solid_indirect_batch_draws<'a>(
         let Some(solid) = solid_indirect_commands(allocation, camera) else {
             continue;
         };
-        commands.extend(solid);
+        for (page, command) in solid {
+            if let Some(bucket) = per_page.get_mut(page as usize) {
+                bucket.push(command);
+            }
+        }
         drawn.push((entity, identity));
     }
-    (commands, drawn)
+    // Page-major, so one range of the buffer is one texture page: the batch records where each
+    // page's commands start and the draw binds that page before drawing them.
+    let mut page_counts = [0_u32; assets::MAX_TEXTURE_PAGES];
+    let mut commands = Vec::new();
+    for (page, bucket) in per_page.into_iter().enumerate() {
+        let Ok(count) = u32::try_from(bucket.len()) else {
+            continue;
+        };
+        page_counts[page] = count;
+        commands.extend(bucket);
+    }
+    (commands, page_counts, drawn)
 }
 
 pub(in crate::chunk) type DrawSolidChunkCommands = crate::gpu_timing::GpuDrawSpan<
@@ -120,7 +137,7 @@ impl<P: PhaseItem> RenderCommand<P> for DrawPackedSolidChunk {
     ) -> RenderCommandResult {
         let arena = arena.into_inner();
         let frame_probe = frame_probe.into_inner();
-        let (Some(bind_group), Some(allocation)) = (&arena.bind_group, allocation) else {
+        let Some(allocation) = allocation else {
             return RenderCommandResult::Skip;
         };
         let identity = FrameAllocationIdentity {
@@ -135,10 +152,18 @@ impl<P: PhaseItem> RenderCommand<P> for DrawPackedSolidChunk {
         else {
             return RenderCommandResult::Skip;
         };
-        pass.set_bind_group(0, bind_group, &[view_offset.offset]);
         pass.set_index_buffer(arena.index_buffer.slice(..), IndexFormat::Uint32);
         pass.set_vertex_buffer(0, arena.vertex_offset_buffer.slice(..));
-        for command in commands {
+        for (page, command) in commands {
+            // The page is draw state: the whole run binds the one array its quads were packed for.
+            let Some(page_group) = arena
+                .page_bind_groups
+                .get(page as usize)
+                .and_then(Option::as_ref)
+            else {
+                continue;
+            };
+            pass.set_bind_group(0, page_group, &[view_offset.offset]);
             pass.draw_indexed(
                 command.first_index..command.first_index + command.index_count,
                 command.base_vertex,
@@ -178,19 +203,28 @@ impl<P: PhaseItem> RenderCommand<P> for DrawPackedSolidChunksIndirect {
         let Some(batch) = batches.into_inner().0.get(&item.entity()) else {
             return RenderCommandResult::Skip;
         };
-        let Some(bind_group) = &arena.bind_group else {
+        if !arena.page_bind_groups.iter().any(Option::is_some) {
             return RenderCommandResult::Skip;
-        };
+        }
         let cubes = &batch.cubes;
         if cubes.command_count != 0 {
-            pass.set_bind_group(0, bind_group, &[view_offset.offset]);
             pass.set_index_buffer(arena.index_buffer.slice(..), IndexFormat::Uint32);
             pass.set_vertex_buffer(0, arena.vertex_offset_buffer.slice(..));
-            pass.multi_draw_indexed_indirect(
-                &arena.indirect_buffer,
-                cubes.indirect_offset,
-                cubes.command_count,
-            );
+            for (page, &(offset, count)) in cubes.page_ranges.iter().enumerate() {
+                if count == 0 {
+                    continue;
+                }
+                // One page per command run, so the fragment never sees the page as a branch.
+                let Some(page_group) = arena
+                    .page_bind_groups
+                    .get(page)
+                    .and_then(Option::as_ref)
+                else {
+                    continue;
+                };
+                pass.set_bind_group(0, page_group, &[view_offset.offset]);
+                pass.multi_draw_indexed_indirect(&arena.indirect_buffer, offset, count);
+            }
         }
         frame_probe
             .into_inner()
@@ -279,10 +313,12 @@ mod tests {
         }
     }
 
-    fn instances(commands: impl IntoIterator<Item = DrawIndexedIndirectArgs>) -> Vec<Range<u32>> {
+    fn instances(
+        commands: impl IntoIterator<Item = (u32, DrawIndexedIndirectArgs)>,
+    ) -> Vec<Range<u32>> {
         commands
             .into_iter()
-            .map(|command| {
+            .map(|(_, command)| {
                 assert_eq!(command.base_vertex, 12);
                 assert_eq!(command.index_count, STATIC_QUAD_INDICES.len() as u32);
                 command.first_instance..command.first_instance + command.instance_count

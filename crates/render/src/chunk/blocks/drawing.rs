@@ -73,7 +73,8 @@ pub(crate) fn encode<'w>(
                 solid_indirect_commands(allocation, Some(camera)),
             ) {
                 pass.set_render_pipeline(pipeline);
-                for args in commands {
+                // This pipeline still samples every page, so the runs just draw in page order.
+                for (_page, args) in commands {
                     issue(pass, args);
                 }
             }
