@@ -1,8 +1,8 @@
 # Merging the transparent pass into the opaque pass
 
-Attempted 2026-12-27 on `arena/86c42e75-minecraft`. One of the three blockers is
-removed by `4dd1960`; the other two are structural and still stand. All three were
-read from the code, not measured.
+Attempted 2026-12-27 on `arena/86c42e75-minecraft`. Two of the three blockers are
+removed by `4dd1960` (colour space) and `78448b0` (shadows); the phase replay in
+blocker 2 is what remains. All three were read from the code, not measured.
 
 ## What the merge would save
 
@@ -40,7 +40,7 @@ invocation. After `4dd1960` the ordinary families all land in one gamma run, so 
 is a single pass in practice, but the phase still needs to be replayed with that
 grouping, not with a plain `SortedRenderPhase::render`.
 
-## Blocker 3: the shadow pass cannot share a pass with the depth it reads
+## Blocker 3: the shadow pass could not share a pass with the depth it read — removed
 
 `entity_shadows` binds the scene depth as a *sampled texture*
 (`entity_shadow_render/gpu.rs`, depth `TextureSampleType::Depth`) and marks shadow
@@ -48,24 +48,18 @@ volumes in a stencil attachment of its own, with `depth_ops: None`. Wgpu forbids
 reading a texture while it is also attached to the same pass, which is exactly why
 this pass exists separately.
 
-The consequence is that transparency cannot move into the opaque pass without also
-changing where shadows run relative to it:
+That pinned the pass: transparency could not move into the opaque pass without also
+changing where shadows ran relative to it. `78448b0` replaced the technique with the
+vanilla ground disc, which is depth *tested* rather than depth sampled and needs no
+stencil, so nothing is pinned any more. Far terrain, the block-entity draws and the
+discs are now all ordinary depth-tested draws over one attachment, and hosting them
+in the opaque pass is legal.
 
-- Draw shadows after the fused transparency: water is darkened by ground shadows
-  that vanilla puts underneath it. A visible change where a shadow overlaps water.
-- Keep shadows first: the transparent phase has no pass to join, because the only
-  pass after the shadows is the transparent pass itself.
+## The rework that was not taken
 
-Far terrain and the block-entity passes *could* move into the opaque pass, since
-both are ordinary depth-tested draws; the shadow technique is the one that pins the
-order.
-
-## Why the depth-attachment rework does not work either
-
-The obvious repair is to draw the shadow hull with the hardware depth test instead of
-reading the surface depth. For a convex volume that needs the front and back face
-crossings combined per pixel, which needs a stencil plane on the *world* depth. The
-world depth has none:
+Marking the hull in a stencil was the other way to keep the contour-following
+volume. It needs the front and back crossings combined per pixel, which needs a
+stencil plane on the *world* depth, and the world depth has none:
 
 - `CORE_3D_DEPTH_FORMAT` is `Depth32Float` and is referenced by 53 files.
 - Bevy owns `ViewDepthStencilTexture`; nothing in this repository inserts it.
@@ -73,24 +67,18 @@ world depth has none:
   finite reversed depth (`frame_generation.rs`), and that reversed float depth is what
   keeps a 10-chunk view free of z-fighting.
 
-Adding a stencil plane therefore means replacing Bevy's view depth and every pipeline
-that matches it, and losing float precision that frame generation depends on. Marking
-shadows in a stencil is not available at a price this change can pay.
+So the volume could not have kept its shape at a price this change can pay.
 
-## What would unblock it
+## What remains
 
-1. **Draw shadows as vanilla-shaped flat decals** — a quad at the caster's feet,
-  depth-tested `GreaterEqual` with no depth write and no depth read. That needs no
-  stencil plane: the current `NotEqual`/`Replace` mask exists only to stop two volumes
-  darkening one sample twice, and overlapping decals blending twice is what vanilla
-  itself does. Visible change: shadows stop hugging terrain contours and become the
-  flat discs vanilla draws. Permission needed.
-2. **Accept shadows over water** and fuse transparency into the opaque pass with the
-  per-range replay. Cheaper, visible, needs the owner's permission.
+Replay the sorted phase inside the opaque pass, after the discs and the block-entity
+draws, using `gamma_transparent`'s contiguous colour-space grouping rather than a
+plain `SortedRenderPhase::render`. Then far terrain, the block-entity draws, the
+discs and the phase share one load and one store of colour and depth.
 
 ## Consequence for the frame budget
 
 The projection in [the draw path](android-terrain-draw-path.md) credited fusion
-with 2.5–3.5 ms toward the 90 fps target. Colour-space unification — the first of
-two prerequisites — is landed; the second is the shadow technique. Until then the
-transparent pass keeps its own load and store.
+with 2.5–3.5 ms toward the 90 fps target. Both prerequisites are landed: one colour
+space for the world path, and shadows that are tested against the depth rather than
+sampled from it. The phase replay is the remaining work.
