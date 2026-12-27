@@ -492,7 +492,9 @@ fn sealed_cube_vertex(vertex_index: u32, instance_index: u32, seal_pixels: f32) 
     // separate level and AO interpolants for the per-fragment table lookup.
     @if(!ENHANCED && !NATIVE_VERTEX_TERRAIN_LIGHT)
     out.native_light_levels = terrain_light_levels(light_sample);
-    @if(!ENHANCED && NATIVE_VERTEX_TERRAIN_LIGHT)
+    // Depth-only and overdraw variants never shade colour, so they keep the fetch and the
+    // source loop out of their vertex stage too.
+    @if(!ENHANCED && !ENHANCED_SHADOW && !OPAQUE_OVERDRAW && NATIVE_VERTEX_TERRAIN_LIGHT)
     out.terrain_light = point_lit_terrain_light_colour(
         terrain_light_levels(light_sample),
         world_position,
