@@ -134,10 +134,13 @@ fn point_light_block_level(position: vec3<f32>) -> f32 {
 @if(!ABLATE_POINT_LIGHT)
 fn full_point_light_block_level(position: vec3<f32>) -> f32 {
     if (world_point_light.enabled.x < 0.5) { return 0.0; }
+    // Only live sources are packed into the uniform, so the loop costs one iteration per light
+    // that can reach this fragment instead of one per slot. `enabled.y` is that count.
+    let count = u32(world_point_light.enabled.y);
     var result = 0.0;
-    for (var source_index = 0u; source_index < 8u; source_index += 1u) {
-        // An inactive source carries a zero ceiling, and falloff never exceeds one, so this single
-        // compare retires it before its position or radius is read at all.
+    for (var source_index = 0u; source_index < count; source_index += 1u) {
+        // Falloff never exceeds one, so a source whose ceiling cannot beat the running maximum
+        // changes nothing: this compare replaces its square root and falloff evaluation.
         let ceiling = world_point_light.ceilings[source_index / 4u][source_index % 4u];
         if (ceiling <= result) { continue; }
         let source = world_point_light.sources[source_index];

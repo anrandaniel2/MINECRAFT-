@@ -49,7 +49,12 @@ fn gamma_channel(linear: f32) -> f32 {
 
 impl From<WorldPointLight> for PointLightUniform {
     fn from(light: WorldPointLight) -> Self {
-        let sources = [
+        // Live sources are packed to the front so the fragment loop costs one iteration per
+        // light that can reach the fragment rather than one per slot. `max` over the results does
+        // not depend on their order, so packing changes no value.
+        let mut packed = [([0.0f32; 4], 0.0f32, 0.0f32); 8];
+        let mut lit = 0;
+        for source in [
             light.local,
             light.additional[0],
             light.additional[1],
@@ -59,7 +64,14 @@ impl From<WorldPointLight> for PointLightUniform {
             light.additional[5],
             light.additional[6],
         ]
-        .map(|source| source_uniform(source, light.enabled));
+        .map(|source| source_uniform(source, light.enabled))
+        {
+            if source.0[3] <= 0.0 {
+                continue;
+            }
+            packed[lit] = source;
+            lit += 1;
+        }
         let color = [
             finite_channel(light.color[0]),
             finite_channel(light.color[1]),
@@ -67,7 +79,8 @@ impl From<WorldPointLight> for PointLightUniform {
             0.0,
         ];
         Self {
-            enabled: [if light.enabled { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
+            // `y` carries how many packed sources the fragment loop must visit.
+            enabled: [if light.enabled { 1.0 } else { 0.0 }, lit as f32, 0.0, 0.0],
             color,
             color_gamma: [
                 gamma_channel(color[0]),
@@ -75,12 +88,12 @@ impl From<WorldPointLight> for PointLightUniform {
                 gamma_channel(color[2]),
                 0.0,
             ],
-            sources: std::array::from_fn(|index| sources[index].0),
+            sources: std::array::from_fn(|index| packed[index].0),
             ceilings: std::array::from_fn(|group| {
-                std::array::from_fn(|channel| sources[group * 4 + channel].1)
+                std::array::from_fn(|channel| packed[group * 4 + channel].1)
             }),
             radii: std::array::from_fn(|group| {
-                std::array::from_fn(|channel| sources[group * 4 + channel].2)
+                std::array::from_fn(|channel| packed[group * 4 + channel].2)
             }),
         }
     }
@@ -417,7 +430,8 @@ mod fullbright_tests {
                 WorldPointLightSource::default(),
             ],
         });
-        assert_eq!(uniform.enabled, [1.0, 0.0, 0.0, 0.0]);
+        // `y` is the packed-source count the fragment loop iterates.
+        assert_eq!(uniform.enabled, [1.0, 1.0, 0.0, 0.0]);
         assert_eq!(uniform.color, [1.0, 0.0, 0.25, 0.0]);
         // The shader reads this host-evaluated `tint_to_gamma(color)` instead of paying three
         // `pow` per lit fragment for a value that never changes within a frame.
@@ -425,12 +439,14 @@ mod fullbright_tests {
         assert!((uniform.color_gamma[0] - 1.0).abs() < 1e-6);
         assert_eq!(uniform.color_gamma[1], 0.0);
         assert!((uniform.color_gamma[2] - 0.537_1).abs() < 1e-3);
+        // Packing drops the local light (non-finite radius) and the second additional source
+        // (non-finite intensity): both sanitize to off, so one live source remains.
         assert_eq!(
             uniform.sources,
             [
-                [0.0, -64.0, 2.0, 0.0],
                 [1.0, 2.0, 3.0, 9.0],
-                [4.0, 5.0, 6.0, 0.0],
+                [0.0; 4],
+                [0.0; 4],
                 [0.0; 4],
                 [0.0; 4],
                 [0.0; 4],
@@ -439,11 +455,12 @@ mod fullbright_tests {
             ]
         );
         // The shader compares the ceiling against the running maximum, so it carries `* 15`.
-        assert_eq!(uniform.ceilings[0], [0.0, 15.0, 0.0, 0.0]);
-        assert_eq!(uniform.radii[0], [0.0, 81.0, 0.0, 0.0]);
+        assert_eq!(uniform.ceilings[0], [15.0, 0.0, 0.0, 0.0]);
+        assert_eq!(uniform.radii[0], [81.0, 0.0, 0.0, 0.0]);
 
         let active = PointLightUniform::from(WorldPointLight::default());
         assert_eq!(active.enabled[0], 0.0);
+        assert_eq!(active.enabled[1], 0.0);
         assert_eq!(active.sources, [[0.0; 4]; 8]);
 
         let remote_only = PointLightUniform::from(WorldPointLight {
@@ -463,9 +480,10 @@ mod fullbright_tests {
             ],
             ..WorldPointLight::default()
         });
-        assert_eq!(remote_only.sources[1], [1.0, 2.0, 3.0, 5.0]);
-        assert_eq!(remote_only.ceilings[0][1], 7.5);
-        assert_eq!(remote_only.radii[0][1], 25.0);
+        assert_eq!(remote_only.sources[0], [1.0, 2.0, 3.0, 5.0]);
+        assert_eq!(remote_only.ceilings[0][0], 7.5);
+        assert_eq!(remote_only.radii[0][0], 25.0);
+        assert_eq!(remote_only.enabled[1], 1.0);
         assert_eq!(remote_only.sources.len(), 8);
     }
 }
