@@ -158,6 +158,9 @@ pub(crate) fn scene_tail(
             render_model::UiScissor::new(0, 0, extent[0], extent[1]),
         ),
     };
+    // The discs blend into the encoded view, so they share this pass only when this view draws
+    // encoded colour; HDR and Enhanced views take them in a second pass below.
+    let shadows_share = shadow_draws && gamma;
     let mut pass = context.begin_tracked_render_pass(RenderPassDescriptor {
         label: Some("world tail: far terrain, shadows, retained grids, transparency"),
         color_attachments: &[Some(scene.color_attachment(target, gamma))],
@@ -180,7 +183,7 @@ pub(crate) fn scene_tail(
         crate::far_terrain::node::draw_into(world, offset, state, &mut pass);
     }
     // The discs multiply the ground that is already drawn, including far tiles behind it.
-    if shadow_draws
+    if shadows_share
         && let (Some(offset), Some(state)) = (offset, shadow)
     {
         crate::entity_shadow_render::node::draw_into(world, scene, offset, state, &mut pass);
@@ -202,6 +205,28 @@ pub(crate) fn scene_tail(
             bevy::log::error!("Error rendering sorted transparency in the world tail: {error:?}");
         }
         set_hosted(world, entity, true);
+    }
+    drop(pass);
+    // A view whose world pass is linear still multiplies the discs through the encoded view.
+    if shadow_draws
+        && !gamma
+        && let (Some(offset), Some(state)) = (offset, shadow)
+    {
+        let mut pass = context.begin_tracked_render_pass(RenderPassDescriptor {
+            label: Some("world tail shadows"),
+            color_attachments: &[Some(scene.color_attachment(target, true))],
+            depth_stencil_attachment: Some(depth.get_attachment(StoreOp::Store)),
+            timestamp_writes: crate::gpu_timing::render_pass_timestamps(
+                world,
+                render_scene::RuntimeStage::GpuShadows,
+            ),
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        if let Some(viewport) = &viewport {
+            pass.set_camera_viewport(viewport);
+        }
+        crate::entity_shadow_render::node::draw_into(world, scene, offset, state, &mut pass);
     }
     Ok(())
 }
@@ -229,18 +254,19 @@ fn install_graph(world: &mut World) {
     }
     let installed = world
         .try_schedule_scope(Core3d, |_, schedule| {
-            schedule.add_systems(
-                crate::gpu_timing::profiled(
-                    scene_tail,
-                    Some(render_scene::RuntimeStage::GpuOpaque),
-                    "SceneTail",
-                )
-                .in_set(SceneTailLabel)
-                .after(crate::scene_target::ScenePass::Opaque)
-                .after(crate::chunk::GpuCullLateLabel)
-                .before(crate::scene_target::ScenePass::Transparent)
-                .in_set(Core3dSystems::MainPass),
-            );
+            let tail = crate::gpu_timing::profiled(
+                scene_tail,
+                Some(render_scene::RuntimeStage::GpuOpaque),
+                "SceneTail",
+            )
+            .in_set(SceneTailLabel)
+            .after(crate::scene_target::ScenePass::Opaque)
+            .after(crate::chunk::GpuCullLateLabel)
+            .before(crate::scene_target::ScenePass::Transparent)
+            .in_set(Core3dSystems::MainPass);
+            #[cfg(feature = "enhanced")]
+            let tail = tail.before(crate::enhanced::snapshot::EnhancedSnapshotLabel);
+            schedule.add_systems(tail);
         })
         .is_ok();
     if installed {

@@ -89,9 +89,10 @@ shadows and retained grids when their plugins installed first — are detected t
 
 `gamma_transparent` skips a view whose run the tail drew, recorded in
 `HostedTransparency` and reset at the top of every tail invocation so a stale mark cannot
-hide a phase. HDR, Enhanced and shader-pack views keep their own passes: their colour
-spaces differ, so the tail draws nothing there and the previous pass structure applies
-unchanged.
+hide a phase. HDR and Enhanced views write linear colour, so their far tiles and retained
+grids share the tail's pass while the discs, which blend into the encoded view, take a
+second pass after it; shader-pack views draw nothing in the tail and keep the previous
+pass structure unchanged.
 
 Pass spans sum per stage, so the tail's timestamp uses `RuntimeStage::GpuOpaque`: the
 opaque row grows by the world tail's cost and the separate transparent row disappears.
