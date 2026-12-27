@@ -9,6 +9,10 @@ pub(crate) const NATIVE_LEAF_SAMPLER_BINDING: u32 = 25;
 pub(crate) const BIOME_QUERY_TABLES_BINDING: u32 = 26;
 /// Opaque terrain's per-quad blended tint cache; see `chunk/gpu/tint_cache.rs`.
 pub(crate) const TERRAIN_TINT_CACHE_BINDING: u32 = 27;
+/// The one texture page an opaque terrain draw binds, with its gamma-space leaf twin, so the
+/// fragment samples its page instead of branching across every page; see `chunk.wesl`.
+pub(crate) const PAGE_TEXTURE_BINDING: u32 = 28;
+pub(crate) const PAGE_LEAF_TEXTURE_BINDING: u32 = 29;
 pub(crate) const CHUNK_SAMPLER_COUNT: u32 = 2;
 pub(crate) const CHUNK_SAMPLED_TEXTURE_BINDINGS: u32 =
     (assets::MAX_TEXTURE_PAGES + NATIVE_LEAF_TEXTURE_BINDINGS.len()) as u32;
@@ -299,6 +303,11 @@ pub(crate) fn source(source: &str) -> String {
         .replace(
             "TERRAIN_TINT_CACHE_BINDING",
             &TERRAIN_TINT_CACHE_BINDING.to_string(),
+        )
+        .replace("PAGE_TEXTURE_BINDING", &PAGE_TEXTURE_BINDING.to_string())
+        .replace(
+            "PAGE_LEAF_TEXTURE_BINDING",
+            &PAGE_LEAF_TEXTURE_BINDING.to_string(),
         )
 }
 

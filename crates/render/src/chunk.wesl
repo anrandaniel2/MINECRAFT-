@@ -48,6 +48,12 @@ struct AtmosphereUniform {
 @group(0) @binding(NATIVE_LEAF_TEXTURE_BINDING_3) var native_leaf_textures_page_3: texture_2d_array<f32>;
 @group(0) @binding(NATIVE_LEAF_TEXTURE_BINDING_4) var native_leaf_textures_page_4: texture_2d_array<f32>;
 @group(0) @binding(NATIVE_LEAF_SAMPLER_BINDING) var native_leaf_sampler: sampler;
+// Opaque terrain binds the one page its draw drew, so the fragment reads that page instead of
+// branching across every page array; masks keep the all-pages path below.
+@if(PAGE_DRAW_STATE)
+@group(0) @binding(PAGE_TEXTURE_BINDING) var page_block_texture: texture_2d_array<f32>;
+@if(PAGE_DRAW_STATE)
+@group(0) @binding(PAGE_LEAF_TEXTURE_BINDING) var page_leaf_texture: texture_2d_array<f32>;
 
 struct AnimationFrameSampleGpu {
     current_texture: u32,
@@ -914,13 +920,54 @@ fn fragment_solid(in: VertexOutput) -> @location(0) vec4<f32> {
 // Sealed quad edges extend past the face, so their pixels clamp to its edge texels.
 fn sample_cube_texture(in: VertexOutput, uv: vec2<f32>, uv_dx: vec2<f32>, uv_dy: vec2<f32>) -> vec4<f32> {
     let frame_blend = in.frame_blend;
-    let current_sample = sample_material_texture_ref(in.current_texture, uv, uv_dx, uv_dy, in.material_flags);
+    let current_sample = bound_page_sample(in.current_texture, uv, uv_dx, uv_dy, in.material_flags);
     var sampled = current_sample;
     if (frame_blend > 0.0) {
-        let next_sample = sample_material_texture_ref(in.next_texture, uv, uv_dx, uv_dy, in.material_flags);
+        let next_sample = bound_page_sample(in.next_texture, uv, uv_dx, uv_dy, in.material_flags);
         sampled = mix(current_sample, next_sample, frame_blend);
     }
     return sampled;
+}
+
+// `CINNABAR_TERRAIN_ABLATE=texture` removes the fetch in both shapes.
+@if(!PAGE_DRAW_STATE)
+fn bound_page_sample(
+    texture_ref: u32,
+    uv: vec2<f32>,
+    uv_dx: vec2<f32>,
+    uv_dy: vec2<f32>,
+    material_flags: u32,
+) -> vec4<f32> {
+    return sample_material_texture_ref(texture_ref, uv, uv_dx, uv_dy, material_flags);
+}
+
+/// Samples the single page this draw bound: one leaf test replaces the page branch, and the
+/// gradient scale still comes from the reference because the quad wrap is per fragment.
+@if(PAGE_DRAW_STATE)
+fn bound_page_sample(
+    texture_ref: u32,
+    uv: vec2<f32>,
+    uv_dx: vec2<f32>,
+    uv_dy: vec2<f32>,
+    material_flags: u32,
+) -> vec4<f32> {
+    @if(ABLATE_TEXTURE)
+    return vec4(1.0);
+    // Enhanced resolves surfaces its own way; keep the all-pages path until it is measured.
+    @if(!ABLATE_TEXTURE && ENHANCED)
+    return sample_material_texture_ref(texture_ref, uv, uv_dx, uv_dy, material_flags);
+    @if(!ABLATE_TEXTURE && !ENHANCED)
+    let coordinate = texture_cube_uv(texture_ref, uv);
+    @if(!ABLATE_TEXTURE && !ENHANCED)
+    let layer = texture_layer(texture_ref);
+    @if(!ABLATE_TEXTURE && !ENHANCED)
+    let scale = texture_gradient_scale(texture_ref);
+    @if(!ABLATE_TEXTURE && !ENHANCED)
+    if (material_uses_native_leaf_colour(material_flags)) {
+        return textureSampleGrad(page_leaf_texture, native_leaf_sampler, coordinate, layer, uv_dx * scale, uv_dy * scale);
+    }
+    @if(!ABLATE_TEXTURE && !ENHANCED)
+    return textureSampleGrad(page_block_texture, block_sampler, coordinate, layer, uv_dx * scale, uv_dy * scale);
 }
 
 // Mixed records mesh one-block faces the vertex blend owns, so fragments skip the lattice.
