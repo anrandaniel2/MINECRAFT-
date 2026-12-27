@@ -87,6 +87,10 @@ pub(crate) fn gamma_transparent<const NAMETAGS_ONLY: bool, const AFTER_PACK: boo
     if !crate::shaderpack::native_pass_enabled(world, view_entity, AFTER_PACK) {
         return Ok(());
     }
+    // The world tail pass already appended this view's items in the scene's own colour space.
+    if !NAMETAGS_ONLY && crate::scene_tail::hosted(world, view_entity) {
+        return Ok(());
+    }
     let (camera, view, target, depth, resolution, msaa, enhanced, scene, smaa, pack) =
         query.into_inner();
     let overlay = crate::nametag_render::overlay::enabled(enhanced.is_some(), pack.is_some());
@@ -204,6 +208,55 @@ pub(crate) fn gamma_transparent<const NAMETAGS_ONLY: bool, const AFTER_PACK: boo
         }
     }
     Ok(())
+}
+
+/// The single contiguous run of native gamma draws that the world tail can append to its own pass.
+///
+/// `Some` only when every sorted item blends encoded colour in one unbroken run and none is
+/// deferred: no motion blur, no SMAA target, no nametag overlay, so no item needs a second pass or
+/// a later one. The tail then draws that run inside its own colour load and store, which is why
+/// transparency stops being a separate cost.
+pub(crate) fn tail_run(
+    world: &World,
+    view_entity: bevy::prelude::Entity,
+    camera: &bevy::render::camera::ExtractedCamera,
+    view: &bevy::render::view::ExtractedView,
+    samples: Msaa,
+    enhanced: bool,
+    smaa: bool,
+    pack: bool,
+) -> Option<Range<usize>> {
+    if !admitted(camera.hdr, samples, enhanced)
+        || smaa
+        || crate::nametag_render::overlay::enabled(enhanced, pack)
+        || crate::motion_blur::applies(world, view_entity)
+    {
+        return None;
+    }
+    let phase = world
+        .get_resource::<ViewSortedRenderPhases<Transparent3d>>()?
+        .get(&view.retained_view_entity)?;
+    if phase.items.is_empty() {
+        return None;
+    }
+    let draws = native_draws(world);
+    // Retained terrain keeps its ordinary material program in enhanced views too.
+    let retained = (!camera.hdr)
+        .then(|| {
+            world
+                .get_resource::<DrawFunctions<Transparent3d>>()
+                .and_then(|functions| {
+                    functions
+                        .read()
+                        .get_id::<crate::chunk::blocks::transparent::DrawCommands>()
+                })
+        })
+        .flatten();
+    let mut ranges = contiguous_ranges(phase.items.values(), move |item| {
+        draws.contains(&Some(item.draw_function())) || retained == Some(item.draw_function())
+    });
+    let (range, gamma) = ranges.next()?;
+    (gamma && ranges.next().is_none()).then_some(range)
 }
 
 /// Native transparent families output encoded colour and blend through the compatible UNORM view.

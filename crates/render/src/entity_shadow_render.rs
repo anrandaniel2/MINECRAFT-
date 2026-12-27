@@ -26,6 +26,7 @@ use bevy::{
         Render, RenderApp, RenderSystems,
         camera::ExtractedCamera,
         extract_resource::ExtractResourcePlugin,
+        render_phase::TrackedRenderPass,
         render_resource::{
             BindGroup, BindGroupEntry, BindGroupLayoutDescriptor, BindGroupLayoutEntry, BindingType,
             BlendComponent, BlendFactor, BlendOperation, BlendState,
@@ -110,7 +111,7 @@ fn has_shadow_work(scene: Res<EntityShadowScene>, gpu: Res<EntityShadowGpu>) -> 
 
 /// Orders shadows after all opaque terrain and before transparent geometry.
 pub(crate) fn install_graph(world: &mut World) {
-    if world.contains_resource::<ShadowPassInstalled>() {
+    if world.contains_resource::<ShadowPassInstalled>() || crate::scene_tail::installed(world) {
         return;
     }
     let installed = world
@@ -135,14 +136,19 @@ pub(crate) fn install_graph(world: &mut World) {
 #[derive(Resource)]
 struct ShadowPassInstalled;
 
+/// Whether shadows still draw into their own pass, so the tail must leave them alone.
+pub(crate) fn node_installed(world: &World) -> bool {
+    world.contains_resource::<ShadowPassInstalled>()
+}
+
 /// Encodes the shadow pass only when casters were uploaded; the pass draws nothing otherwise.
 fn shadows_uploaded(gpu: Option<Res<EntityShadowGpu>>) -> bool {
     gpu.is_some_and(|gpu| gpu.count != 0)
 }
 
 mod gpu;
-mod node;
-mod view;
+pub(crate) mod node;
+pub(crate) mod view;
 use gpu::*;
 use view::*;
 

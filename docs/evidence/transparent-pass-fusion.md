@@ -69,16 +69,39 @@ stencil plane on the *world* depth, and the world depth has none:
 
 So the volume could not have kept its shape at a price this change can pay.
 
-## What remains
+## What landed
 
-Replay the sorted phase inside the opaque pass, after the discs and the block-entity
-draws, using `gamma_transparent`'s contiguous colour-space grouping rather than a
-plain `SortedRenderPhase::render`. Then far terrain, the block-entity draws, the
-discs and the phase share one load and one store of colour and depth.
+The replay is in `crates/render/src/scene_tail.rs`. One node, `scene_tail`, runs between
+`ScenePass::Opaque` and `ScenePass::Transparent` and encodes a single pass over the scene
+colour and depth:
+
+1. far terrain (`far_terrain::node::draw_into`),
+2. the shadow discs (`entity_shadow_render::node::draw_into`),
+3. retained block grids (`chunk::blocks::drawing::encode`),
+4. sorted transparency, when `gamma_pass::tail_run` finds one contiguous run of native
+   gamma draws and nothing deferred.
+
+The order keeps every constraint the separate nodes had: far tiles are the ground the
+discs multiply, retained grids cover the discs where they stand, and water blends last so
+it never darkens a disc drawn under it. Families that can still own a pass — far terrain,
+shadows and retained grids when their plugins installed first — are detected through
+`node_installed`, and the tail leaves them alone instead of drawing them twice.
+
+`gamma_transparent` skips a view whose run the tail drew, recorded in
+`HostedTransparency` and reset at the top of every tail invocation so a stale mark cannot
+hide a phase. HDR, Enhanced and shader-pack views keep their own passes: their colour
+spaces differ, so the tail draws nothing there and the previous pass structure applies
+unchanged.
+
+Pass spans sum per stage, so the tail's timestamp uses `RuntimeStage::GpuOpaque`: the
+opaque row grows by the world tail's cost and the separate transparent row disappears.
+That is the profiler behaviour the merge was asked for, not a lost measurement. A view
+whose phase cannot fuse still shows its own transparent row.
 
 ## Consequence for the frame budget
 
 The projection in [the draw path](android-terrain-draw-path.md) credited fusion
-with 2.5–3.5 ms toward the 90 fps target. Both prerequisites are landed: one colour
-space for the world path, and shadows that are tested against the depth rather than
-sampled from it. The phase replay is the remaining work.
+with 2.5–3.5 ms toward the 90 fps target. Both prerequisites are landed and the replay
+now runs, but the size of the win is unmeasured: no GPU or profiler was available where
+this was written. The pass count fell from five colour passes to one in ordinary LDR
+views, which removes four load/store pairs of a 13.3 MB attachment at 2304x1440.

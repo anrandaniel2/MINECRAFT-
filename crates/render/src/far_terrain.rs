@@ -12,8 +12,8 @@ use bevy::{
 };
 use render_scene::FarTerrainScene;
 
-mod gpu;
-mod node;
+pub(crate) mod gpu;
+pub(crate) mod node;
 mod ranges;
 
 pub(crate) use gpu::FarTerrainGpu;
@@ -61,7 +61,9 @@ impl Plugin for FarTerrainRenderPlugin {
 /// Orders far terrain after opaque terrain and its late cull, before the enhanced-rendering
 /// scene snapshot that reflections sample and before translucent geometry.
 fn install_graph(world: &mut World) {
-    if world.contains_resource::<FarTerrainPassInstalled>() {
+    if world.contains_resource::<FarTerrainPassInstalled>()
+        || crate::scene_tail::installed(world)
+    {
         return;
     }
     let installed = world
@@ -84,6 +86,11 @@ fn install_graph(world: &mut World) {
 
 #[derive(Resource)]
 struct FarTerrainPassInstalled;
+
+/// Whether far terrain still draws into its own pass, so the tail must leave it alone.
+pub(crate) fn node_installed(world: &World) -> bool {
+    world.contains_resource::<FarTerrainPassInstalled>()
+}
 
 /// Clears per-view far draws when the shared terrain publication failed.
 pub(crate) fn suppress_publication(world: &mut World) {
