@@ -223,7 +223,7 @@ impl WorldAuthority {
     ) -> impl Iterator<Item = crate::ActorShadowCaster> + '_ {
         self.actors.shadow_casters(partial_tick)
     }
-    /// Samples one actor's shadow volume source at the render frame's interpolation fraction.
+    /// Samples one actor's shadow caster at the render frame's interpolation fraction.
     pub fn actor_shadow_caster(
         &self,
         runtime_id: u64,

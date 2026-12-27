@@ -7,100 +7,38 @@ fn shadow(radius: f32) -> EntityShadow {
     }
 }
 
-/// The surface right under the feet is shaded; the volume ends just above them.
+/// A disc reaches one radius each way and sits a fraction of a radius above the feet.
 #[test]
-fn volume_spans_from_just_above_the_feet_to_three_radii_below() {
+fn bounds_cover_one_radius_each_way_and_the_lift() {
     let caster = shadow(0.6);
-    assert!(caster.contains([10.5, 64.0, -3.5]));
-    assert!(caster.contains([10.5, 64.0 + 0.005, -3.5]));
-    assert!(!caster.contains([10.5, 64.0 + 0.007, -3.5]));
-    assert!(caster.contains([10.5, 64.0 - 1.79, -3.5]));
-    assert!(!caster.contains([10.5, 64.0 - 1.81, -3.5]));
+    let (min, max) = caster.bounds();
+    assert_eq!(min, [10.5 - 0.6, 64.0, -3.5 - 0.6]);
+    assert_eq!([max[0], max[2]], [10.5 + 0.6, -3.5 + 0.6]);
+    assert!((max[1] - (64.0 + SHADOW_LIFT * 0.6)).abs() < 1.0e-6);
 }
 
-/// The footprint narrows linearly from 0.75 radii at the feet to 0.25 at the bottom.
+/// The disc is one square in radius-1 space: two flat triangles covering the unit square.
 #[test]
-fn footprint_narrows_with_depth_below_the_feet() {
-    let caster = shadow(1.0);
-    let apothem = (std::f32::consts::PI / 13.0).cos();
-    for depth in [0.0, 1.5, 2.9] {
-        let ring = 0.25 + 0.5 * (3.0 - depth) / 3.01;
-        let y = 64.0 - depth;
-        // Along a face normal the edge sits at the apothem; at a vertex, at the ring radius.
-        let (sine, cosine) = (std::f32::consts::PI / 13.0).sin_cos();
-        let inside = ring * apothem - 0.01;
-        let outside = ring * apothem + 0.01;
-        assert!(caster.contains([10.5 + inside * cosine, y, -3.5 - inside * sine]));
-        assert!(!caster.contains([10.5 + outside * cosine, y, -3.5 - outside * sine]));
-        assert!(caster.contains([10.5 + ring - 0.01, y, -3.5]));
-        assert!(!caster.contains([10.5 + ring + 0.01, y, -3.5]));
+fn quad_mesh_is_two_flat_triangles_over_the_unit_square() {
+    let mesh = shadow_quad_mesh();
+    assert_eq!(mesh.len(), SHADOW_QUAD_VERTICES);
+    assert_eq!(SHADOW_QUAD_VERTICES % 3, 0);
+    for corner in mesh {
+        assert_eq!(corner[1], 0.0, "the disc lies flat until the shader lifts it");
+        assert_eq!([corner[0].abs(), corner[2].abs()], [1.0, 1.0]);
     }
-}
-
-/// A slab top half a block below feet on a block edge is shaded only within the footprint.
-#[test]
-fn shading_follows_partial_blocks_and_edges() {
-    let caster = EntityShadow {
-        feet: [0.95, 65.0, 0.5],
-        radius: 0.6,
+    let area = |triangle: &[[f32; 3]]| {
+        (triangle[1][0] - triangle[0][0]) * (triangle[2][2] - triangle[0][2])
+            - (triangle[2][0] - triangle[0][0]) * (triangle[1][2] - triangle[0][2])
     };
-    // Ledge top under the feet, and the drop's vertical face just past the edge.
-    assert!(caster.contains([0.9, 65.0, 0.5]));
-    assert!(caster.contains([1.0, 64.8, 0.5]));
-    // A slab top half a block down.
-    let ring = 0.6 * (0.25 + 0.5 * (3.0 - 0.5 / 0.6) / 3.01);
-    assert!(caster.contains([0.95 + ring - 0.02, 64.5, 0.5]));
-    assert!(!caster.contains([0.95 + ring + 0.02, 64.5, 0.5]));
-}
-
-#[test]
-fn zero_radius_casts_nothing() {
-    assert!(!shadow(0.0).contains([10.5, 64.0, -3.5]));
-    assert!(!shadow(f32::NAN).contains([10.5, 64.0, -3.5]));
-}
-
-#[test]
-fn mesh_is_closed_and_wound_outward() {
-    let mesh = shadow_volume_mesh();
-    let centre = [
-        0.0,
-        (SHADOW_VOLUME_TOP_Y + SHADOW_VOLUME_BOTTOM_Y) * 0.5,
-        0.0,
-    ];
-    for triangle in mesh.as_chunks::<3>().0 {
-        let [a, b, c] = [triangle[0], triangle[1], triangle[2]];
-        let e1 = glam::Vec3::from(b) - glam::Vec3::from(a);
-        let e2 = glam::Vec3::from(c) - glam::Vec3::from(a);
-        let normal = e1.cross(e2);
-        let middle = (glam::Vec3::from(a) + glam::Vec3::from(b) + glam::Vec3::from(c)) / 3.0;
-        assert!(normal.length() > 1.0e-4, "degenerate triangle");
+    let areas: Vec<f32> = mesh.chunks(3).map(area).collect();
+    assert_eq!(areas.len(), 2);
+    for triangle in areas {
+        // Twice the signed area of each half of the unit square.
         assert!(
-            normal.dot(middle - glam::Vec3::from(centre)) > 0.0,
-            "inward face"
+            (triangle.abs() - 4.0).abs() < 1.0e-6,
+            "each triangle covers half the square"
         );
-    }
-    // Every edge is shared by exactly two triangles in opposite directions.
-    let key = |p: [f32; 3]| p.map(|v| (v * 1.0e4).round() as i64);
-    let mut edges = std::collections::HashMap::new();
-    for triangle in mesh.as_chunks::<3>().0 {
-        for (from, to) in [(0, 1), (1, 2), (2, 0)] {
-            *edges
-                .entry((key(triangle[from]), key(triangle[to])))
-                .or_insert(0) += 1;
-        }
-    }
-    for ((from, to), count) in &edges {
-        assert_eq!(*count, 1);
-        assert_eq!(edges.get(&(*to, *from)), Some(&1));
-    }
-}
-
-#[test]
-fn mesh_vertices_lie_on_the_volume_surface() {
-    for corner in shadow_volume_mesh() {
-        let scaled = |factor: f32| [corner[0] * factor, corner[1], corner[2] * factor];
-        assert!(unit_volume_contains(scaled(0.999)));
-        assert!(!unit_volume_contains(scaled(1.01)));
     }
 }
 

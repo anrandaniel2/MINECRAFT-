@@ -1,17 +1,11 @@
-//! Entity shadows darken visible opaque surfaces inside a polygonal volume under each caster.
-//! A volume containing the camera draws no shadow. See `docs/reference/entity-shadows.md`.
+//! Entity shadows are the soft disc vanilla draws on the ground under each caster.
+//! See `docs/reference/entity-shadows.md`.
 use std::sync::Arc;
 
-/// Sides of the volume's cross-section.
-pub const SHADOW_VOLUME_SIDES: usize = 13;
-/// Volume heights and ring radii, in multiples of the caster's shadow radius about its feet.
-pub const SHADOW_VOLUME_TOP_Y: f32 = 0.01;
-pub const SHADOW_VOLUME_TOP_RADIUS: f32 = 0.75;
-pub const SHADOW_VOLUME_BOTTOM_Y: f32 = -3.0;
-pub const SHADOW_VOLUME_BOTTOM_RADIUS: f32 = 0.25;
-/// Side quads plus a triangle fan on each cap.
-pub const SHADOW_VOLUME_VERTICES: usize =
-    (SHADOW_VOLUME_SIDES * 2 + (SHADOW_VOLUME_SIDES - 2) * 2) * 3;
+/// Height above the feet, in caster radii, that keeps a disc clear of the ground it lies on.
+pub const SHADOW_LIFT: f32 = 0.01;
+/// One square in `[-1, 1]` on x and z, as two triangles.
+pub const SHADOW_QUAD_VERTICES: usize = 6;
 /// Most casters one frame draws; bounded by the tracked actor table.
 pub const MAX_ENTITY_SHADOWS: usize = 8_192;
 
@@ -30,134 +24,41 @@ pub struct EntityShadow {
 }
 
 impl EntityShadow {
-    /// Whether `point` lies inside the volume.
-    #[must_use]
-    pub fn contains(&self, point: [f32; 3]) -> bool {
-        if self.radius.is_nan() || self.radius <= 0.0 {
-            return false;
-        }
-        let local = std::array::from_fn(|axis| (point[axis] - self.feet[axis]) / self.radius);
-        unit_volume_contains(local)
-    }
-
-    /// World-space `(min, max)` of the volume.
+    /// World-space `(min, max)` of the disc.
     #[must_use]
     pub fn bounds(&self) -> ([f32; 3], [f32; 3]) {
         let [x, y, z] = self.feet;
-        let reach = SHADOW_VOLUME_TOP_RADIUS * self.radius;
-        (
-            [
-                x - reach,
-                y + SHADOW_VOLUME_BOTTOM_Y * self.radius,
-                z - reach,
-            ],
-            [x + reach, y + SHADOW_VOLUME_TOP_Y * self.radius, z + reach],
-        )
+        let reach = self.radius.abs();
+        ([x - reach, y, z - reach], [x + reach, y + SHADOW_LIFT * reach, z + reach])
     }
 }
 
-/// Containment in radius-1 space about the feet; the shader evaluates the same planes.
+/// Radius-1 triangle list, two triangles over `[-1, 1]` on x and z.
 #[must_use]
-pub fn unit_volume_contains([x, y, z]: [f32; 3]) -> bool {
-    if !(SHADOW_VOLUME_BOTTOM_Y..=SHADOW_VOLUME_TOP_Y).contains(&y) {
-        return false;
-    }
-    let params = EntityShadowParams::new([1.0; 4]);
-    let apothem = params.volume[2] + params.volume[3] * y;
-    side_normals()
-        .iter()
-        .all(|[nx, nz]| x * nx + z * nz <= apothem)
-}
-
-/// Outward horizontal normals of the side faces, `(x, z)`.
-fn side_normals() -> [[f32; 2]; SHADOW_VOLUME_SIDES] {
-    std::array::from_fn(|side| {
-        let (sine, cosine) = mid_angle(side).sin_cos();
-        [cosine, -sine]
-    })
-}
-
-fn ring_angle(index: usize) -> f32 {
-    index as f32 / SHADOW_VOLUME_SIDES as f32 * std::f32::consts::TAU
-}
-
-fn mid_angle(side: usize) -> f32 {
-    (side as f32 + 0.5) / SHADOW_VOLUME_SIDES as f32 * std::f32::consts::TAU
-}
-
-fn ring_point(index: usize, top: bool) -> [f32; 3] {
-    let (y, radius) = if top {
-        (SHADOW_VOLUME_TOP_Y, SHADOW_VOLUME_TOP_RADIUS)
-    } else {
-        (SHADOW_VOLUME_BOTTOM_Y, SHADOW_VOLUME_BOTTOM_RADIUS)
-    };
-    let (sine, cosine) = ring_angle(index % SHADOW_VOLUME_SIDES).sin_cos();
-    [cosine * radius, y, -sine * radius]
-}
-
-/// Radius-1 triangle list, wound counter-clockwise seen from outside.
-#[must_use]
-pub fn shadow_volume_mesh() -> [[f32; 3]; SHADOW_VOLUME_VERTICES] {
-    let mut triangles = Vec::with_capacity(SHADOW_VOLUME_VERTICES / 3);
-    for side in 0..SHADOW_VOLUME_SIDES {
-        let (low, high) = (ring_point(side, false), ring_point(side + 1, false));
-        let (top_low, top_high) = (ring_point(side, true), ring_point(side + 1, true));
-        triangles.push([low, high, top_high]);
-        triangles.push([low, top_high, top_low]);
-    }
-    for index in 1..SHADOW_VOLUME_SIDES - 1 {
-        let ring = |top| {
-            [
-                ring_point(0, top),
-                ring_point(index, top),
-                ring_point(index + 1, top),
-            ]
-        };
-        triangles.push(ring(true));
-        let [first, middle, last] = ring(false);
-        triangles.push([first, last, middle]);
-    }
-    let corners: Vec<_> = triangles.into_iter().flatten().collect();
-    corners
-        .try_into()
-        .expect("mesh size matches SHADOW_VOLUME_VERTICES")
+pub fn shadow_quad_mesh() -> [[f32; 3]; SHADOW_QUAD_VERTICES] {
+    let corner = |x: f32, z: f32| [x, 0.0, z];
+    [
+        corner(-1.0, -1.0),
+        corner(1.0, -1.0),
+        corner(1.0, 1.0),
+        corner(-1.0, -1.0),
+        corner(1.0, 1.0),
+        corner(-1.0, 1.0),
+    ]
 }
 
 /// Uniform block shared by every shadow in a frame.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct EntityShadowParams {
-    /// Encoded-colour multiplier applied inside a shadow.
+    /// Encoded-colour multiplier applied at the centre of a shadow, faded out to its rim.
     pub colour: [f32; 4],
-    /// Top y, bottom y, then the side apothem as `volume[2] + volume[3] * y`.
-    pub volume: [f32; 4],
-    /// Side normals, two `(x, z)` pairs per vector.
-    pub normals: [[f32; 4]; SHADOW_VOLUME_SIDES.div_ceil(2)],
-    pub sides: [u32; 4],
 }
 
 impl EntityShadowParams {
     #[must_use]
     pub fn new(colour: [f32; 4]) -> Self {
-        let apothem = (std::f32::consts::PI / SHADOW_VOLUME_SIDES as f32).cos();
-        let slope = apothem * (SHADOW_VOLUME_TOP_RADIUS - SHADOW_VOLUME_BOTTOM_RADIUS)
-            / (SHADOW_VOLUME_TOP_Y - SHADOW_VOLUME_BOTTOM_Y);
-        let mut normals = [[0.0; 4]; SHADOW_VOLUME_SIDES.div_ceil(2)];
-        for (side, [x, z]) in side_normals().into_iter().enumerate() {
-            normals[side / 2][(side % 2) * 2] = x;
-            normals[side / 2][(side % 2) * 2 + 1] = z;
-        }
-        Self {
-            colour,
-            volume: [
-                SHADOW_VOLUME_TOP_Y,
-                SHADOW_VOLUME_BOTTOM_Y,
-                apothem * SHADOW_VOLUME_BOTTOM_RADIUS - slope * SHADOW_VOLUME_BOTTOM_Y,
-                slope,
-            ],
-            normals,
-            sides: [SHADOW_VOLUME_SIDES as u32, 0, 0, 0],
-        }
+        Self { colour }
     }
 }
 
@@ -191,8 +92,8 @@ pub fn entity_shadow_colour(sky: [f32; 3], sunrise: [f32; 4]) -> [f32; 4] {
     [r, g, b, 1.0]
 }
 
-/// Pixel rectangle `[x0, y0, x1, y1)` covering every volume inside `viewport` (`[x, y, w, h]`),
-/// or `None` when none reaches it. A volume touching the camera plane covers the viewport.
+/// Pixel rectangle `[x0, y0, x1, y1)` covering every disc inside `viewport` (`[x, y, w, h]`),
+/// or `None` when none reaches it. A disc touching the camera plane covers the viewport.
 #[must_use]
 pub fn shadow_screen_rect(
     clip_from_world: glam::Mat4,

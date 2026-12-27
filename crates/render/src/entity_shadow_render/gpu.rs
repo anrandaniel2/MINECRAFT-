@@ -10,7 +10,7 @@ pub(crate) struct EntityShadowGpu {
     pub(super) params_value: Option<EntityShadowParams>,
     pub(super) uploaded_revision: Option<u64>,
     pub(super) count: u32,
-    pub(super) layouts: [BindGroupLayoutDescriptor; 2],
+    pub(super) layout: BindGroupLayoutDescriptor,
     /// Pipelines match both the scene format and its coverage samples.
     pub(super) pipelines: Vec<((TextureFormat, u32), CachedRenderPipelineId)>,
     /// Instance and parameter uploads, for the unchanged-frame contract.
@@ -18,67 +18,55 @@ pub(crate) struct EntityShadowGpu {
 }
 
 impl EntityShadowGpu {
-    /// Allocates persistent caster geometry, parameters, and depth-layout variants.
+    /// Allocates the disc mesh, the parameter block, and the bind group layout.
     pub(super) fn new(device: &RenderDevice) -> Self {
-        let mesh = shadow_volume_mesh();
+        let mesh = shadow_quad_mesh();
         let mesh =
             device.create_buffer_with_data(&bevy::render::render_resource::BufferInitDescriptor {
-                label: Some("entity shadow volume"),
+                label: Some("entity shadow disc"),
                 contents: bytemuck::cast_slice(&mesh),
                 usage: BufferUsages::VERTEX,
             });
-        let fragment = ShaderStages::FRAGMENT;
         let entry = |binding, visibility, ty| BindGroupLayoutEntry {
             binding,
             visibility,
             ty,
             count: None,
         };
-        let layouts = [false, true].map(|multisampled| {
-            BindGroupLayoutDescriptor::new(
-                "entity shadow bind group layout",
-                &[
-                    entry(
-                        0,
-                        ShaderStages::VERTEX_FRAGMENT,
-                        BindingType::Buffer {
-                            ty: BufferBindingType::Uniform,
-                            has_dynamic_offset: true,
-                            min_binding_size: Some(ViewUniform::min_size()),
-                        },
-                    ),
-                    entry(
-                        1,
-                        fragment,
-                        BindingType::Texture {
-                            sample_type: TextureSampleType::Depth,
-                            view_dimension: TextureViewDimension::D2,
-                            multisampled,
-                        },
-                    ),
-                    entry(
-                        3,
-                        ShaderStages::VERTEX_FRAGMENT,
-                        BindingType::Buffer {
-                            ty: BufferBindingType::Storage { read_only: true },
-                            has_dynamic_offset: false,
-                            min_binding_size: NonZeroU64::new(INSTANCE_BYTES),
-                        },
-                    ),
-                    entry(
-                        4,
-                        ShaderStages::VERTEX_FRAGMENT,
-                        BindingType::Buffer {
-                            ty: BufferBindingType::Uniform,
-                            has_dynamic_offset: false,
-                            min_binding_size: NonZeroU64::new(
-                                size_of::<EntityShadowParams>() as u64
-                            ),
-                        },
-                    ),
-                ],
-            )
-        });
+        let layout = BindGroupLayoutDescriptor::new(
+            "entity shadow bind group layout",
+            &[
+                entry(
+                    0,
+                    ShaderStages::VERTEX_FRAGMENT,
+                    BindingType::Buffer {
+                        ty: BufferBindingType::Uniform,
+                        has_dynamic_offset: true,
+                        min_binding_size: Some(ViewUniform::min_size()),
+                    },
+                ),
+                entry(
+                    1,
+                    ShaderStages::VERTEX,
+                    BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: NonZeroU64::new(INSTANCE_BYTES),
+                    },
+                ),
+                entry(
+                    2,
+                    ShaderStages::FRAGMENT,
+                    BindingType::Buffer {
+                        ty: BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: NonZeroU64::new(
+                            size_of::<EntityShadowParams>() as u64
+                        ),
+                    },
+                ),
+            ],
+        );
         Self {
             mesh,
             instances: instance_buffer(device, 64),
@@ -92,7 +80,7 @@ impl EntityShadowGpu {
             params_value: None,
             uploaded_revision: None,
             count: 0,
-            layouts,
+            layout,
             pipelines: Vec::new(),
             uploads: 0,
         }
@@ -109,8 +97,8 @@ impl EntityShadowGpu {
         if let Some((_, id)) = self.pipelines.iter().find(|(known, _)| *known == key) {
             return *id;
         }
-        let layout = self.layouts[usize::from(samples > 1)].clone();
-        let id = cache.queue_render_pipeline(pipeline_descriptor(layout, format, samples));
+        let id =
+            cache.queue_render_pipeline(pipeline_descriptor(self.layout.clone(), format, samples));
         self.pipelines.push((key, id));
         id
     }
@@ -148,24 +136,19 @@ fn instance_buffer(device: &RenderDevice, capacity: u64) -> Buffer {
     device.create_buffer(&instance_descriptor(capacity))
 }
 
-/// Multiplies each covered sample once, even when several shadow volumes overlap.
+/// Multiplies the ground under each caster, like the vanilla shadow quads.
 pub(super) fn pipeline_descriptor(
     layout: BindGroupLayoutDescriptor,
     format: TextureFormat,
     samples: u32,
 ) -> RenderPipelineDescriptor {
-    let shader_defs = if samples > 1 {
-        vec!["MULTISAMPLED".into()]
-    } else {
-        Vec::new()
-    };
     RenderPipelineDescriptor {
         label: Some("entity shadow pipeline".into()),
         layout: vec![layout],
         vertex: VertexState {
             constants: Default::default(),
             shader: SHADER,
-            shader_defs: shader_defs.clone(),
+            shader_defs: Vec::new(),
             entry_point: Some("shadow_vertex".into()),
             buffers: vec![VertexBufferLayout {
                 array_stride: 12,
@@ -180,7 +163,7 @@ pub(super) fn pipeline_descriptor(
         fragment: Some(FragmentState {
             constants: Default::default(),
             shader: SHADER,
-            shader_defs,
+            shader_defs: Vec::new(),
             entry_point: Some("shadow_fragment".into()),
             targets: vec![Some(ColorTargetState {
                 format,
@@ -204,32 +187,17 @@ pub(super) fn pipeline_descriptor(
             ..default()
         },
         depth_stencil: Some(DepthStencilState {
-            format: TextureFormat::Stencil8,
+            format: bevy::core_pipeline::core_3d::CORE_3D_DEPTH_FORMAT,
             depth_write_enabled: Some(false),
-            depth_compare: Some(CompareFunction::Always),
-            stencil: StencilState {
-                front: shadow_stencil(),
-                back: shadow_stencil(),
-                read_mask: 0xff,
-                write_mask: 0xff,
-            },
+            depth_compare: Some(CompareFunction::GreaterEqual),
+            stencil: StencilState::default(),
             bias: default(),
         }),
         primitive: PrimitiveState {
-            cull_mode: Some(Face::Front),
+            cull_mode: None,
             ..default()
         },
         ..default()
-    }
-}
-
-/// The first accepted volume marks its sample so later volumes cannot darken it again.
-fn shadow_stencil() -> StencilFaceState {
-    StencilFaceState {
-        compare: CompareFunction::NotEqual,
-        fail_op: StencilOperation::Keep,
-        depth_fail_op: StencilOperation::Keep,
-        pass_op: StencilOperation::Replace,
     }
 }
 

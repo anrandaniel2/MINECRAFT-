@@ -1,19 +1,17 @@
 # Entity shadows
 
-Vanilla draws no shadow texture. Each caster hangs a polygonal volume under its feet, and visible
-opaque surfaces inside a volume have their encoded colour multiplied by one shadow colour
-when the camera is outside that volume.
-
-## Vanilla rules
+Each caster draws one soft disc on the ground under its feet, the flat shape vanilla's shadow
+quad has. The disc multiplies the encoded colour it covers, fading to no change at its rim.
 
 | Rule | Vanilla |
 | --- | --- |
-| Shape | 13-sided frustum, in caster radii about the feet: top ring radius 0.75 at y +0.01, bottom ring radius 0.25 at y −3. |
-| Footprint | A surface `d` below the feet is shaded within `r · (0.25 + 0.5 · (3 − d/r) / 3.01)`; nothing below 3r, nothing above 0.01r. |
-| Receivers | Every surface in the depth buffer after opaque terrain and opaque actors: block tops, sides past an edge, slabs, partial blocks, other actors. Translucent surfaces (water, clouds) are drawn later and receive none. |
-| Camera inside | A volume containing the camera draws no shadow: there is no visible entry face to mark the receiver. |
-| Opacity | Uniform across the footprint; no fade with height or distance. |
-| Blend | `scene × colour` on the encoded (gamma) colour; overlapping volumes shade once. |
+| Shape | One square spanning one caster radius each way, faded radially from full strength at the feet to none at the rim (`1 − smoothstep(0, 1, d / r)`). |
+| Height | The disc lies at the feet plus 0.01 radii, clear of the ground it shades. |
+| Receivers | Whatever passes the depth test at that pixel: the ground, block faces, slabs, other casters. Translucent surfaces (water, clouds) are drawn later and receive none. |
+| Occlusion | Hidden behind nearer geometry by the ordinary `GreaterEqual` depth test, with no depth write. |
+| Opacity | Full strength under the caster, fading to nothing at the rim. |
+| Blend | `scene × colour` on the encoded (gamma) colour. |
+| Overlap | Two discs over one pixel multiply twice, which is what vanilla's quads do. |
 | Colour | 0.7 grey. Tint = lerp(sky × 0.5 + 0.4, sunrise rgb, sunrise alpha); each channel is offset by 0.03 × (tint − luminance) / max |tint − luminance| (Rec. 709 luminance). A grey tint leaves 0.7. Alpha 1. |
 | Lighting | No light term: the multiplier applies to the already-lit colour. |
 | Radius | Collision-box width after applying server scale and the minimum collision size. Players without streamed bounds use a base width of 0.6. |
@@ -26,12 +24,13 @@ when the camera is outside that volume.
 
 ## Cinnabar
 
-- `render_model::EntityShadow` owns the volume and colour; `client_world` owns caster rules;
-  `render::EntityShadowRenderPlugin` copies the opaque scene and draws every volume's back faces
-  in one instanced draw. Volumes containing the camera are clipped in the vertex stage;
-  remaining volumes test the depth-buffer point in the fragment.
+- `render_model::EntityShadow` owns the feet and radius; `client_world` owns caster rules;
+  `render::EntityShadowRenderPlugin` draws every disc in one instanced draw, bounded to the
+  screen rectangle the discs reach.
+- The disc reads no depth samples and needs no stencil, so it is an ordinary depth-tested draw
+  that can be hosted by any pass owning the scene colour and depth. `docs/evidence/transparent-pass-fusion.md`
+  records why that matters.
 - Rigged casters, including the local player, are the bodies the actor frame drew. First person
   hides the local body and its shadow; third person uses the body's render-time feet.
-- Provisional: dropped items are culled by their volume; the breathing point is the eye at
-  0.9 × height. These remain unconfirmed. Exact near-plane clipping and slope-bias raster
-  edges also remain incomplete parity checks.
+- Provisional: dropped items are culled by their disc; the breathing point is the eye at
+  0.9 × height. These remain unconfirmed.

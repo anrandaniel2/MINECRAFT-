@@ -47,8 +47,8 @@ space. The last ordinary hand-rig draw resolves color directly and discards its 
 without that draw resolve at the end of the main pass. No pass reconstructs MSAA color from a
 resolved image. Single sampling uses one final raw transfer into the post-processing image.
 
-Shadows read the original depth samples and use an overlap stencil to multiply each covered
-sample once. Hi-Z directly reduces the original depth samples to their conservative reverse-Z
+Shadows are depth-tested discs on the encoded scene colour: no depth samples are read and no
+stencil is bound, so the pass owns only the colour attachment. Hi-Z directly reduces the original depth samples to their conservative reverse-Z
 minimum. Single-sample depth is created only for a post effect that requests it. Enhanced water
 needs an opaque snapshot before transparency; its later post effects need the completed depth.
 Enhanced keeps the hand outside grading by reusing the discarded scene attachment as a clear

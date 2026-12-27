@@ -4,17 +4,18 @@ type EntityShadowQuery = (
     &'static ExtractedCamera,
     &'static ViewTarget,
     &'static SceneTarget,
+    &'static ViewDepthStencilTexture,
     &'static ViewUniformOffset,
     &'static EntityShadowView,
 );
 
-/// Multiplies the covered scene samples once for every visible shadow volume.
+/// Multiplies the visible ground under every caster by the frame's shadow colour.
 pub(crate) fn entity_shadows(
     world: &World,
     query: bevy::render::renderer::ViewQuery<EntityShadowQuery>,
     mut context: RenderContext,
 ) -> bevy::ecs::error::Result {
-    let (camera, target, scene, offset, state) = query.into_inner();
+    let (camera, target, scene, depth, offset, state) = query.into_inner();
     let context = &mut context;
     let gpu = world.resource::<EntityShadowGpu>();
     let (Some([x0, y0, x1, y1]), Some((_, bind_group)), Some(pipeline)) = (
@@ -33,7 +34,7 @@ pub(crate) fn entity_shadows(
     {
         return Ok(());
     }
-    let extent = crate::render_bounds::extent(scene.color_view(false));
+    let extent = crate::render_bounds::extent(scene.color_view(true));
     let Some(rect) = crate::render_bounds::scissor(
         render_model::UiScissor::new(x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0)),
         extent,
@@ -44,14 +45,8 @@ pub(crate) fn entity_shadows(
     let mut pass = context.begin_tracked_render_pass(RenderPassDescriptor {
         label: Some("entity shadows"),
         color_attachments: &[Some(colour)],
-        depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
-            view: &state.stencil_view,
-            depth_ops: None,
-            stencil_ops: Some(Operations {
-                load: LoadOp::Clear(0),
-                store: StoreOp::Discard,
-            }),
-        }),
+        // The discs are ground decals: kept where they lie on the ground, hidden behind it.
+        depth_stencil_attachment: Some(depth.get_attachment(StoreOp::Store)),
         timestamp_writes: crate::gpu_timing::render_pass_timestamps(
             world,
             render_scene::RuntimeStage::GpuShadows,
@@ -67,10 +62,9 @@ pub(crate) fn entity_shadows(
     }
     pass.set_scissor_rect(rect.x, rect.y, rect.width, rect.height);
     pass.set_render_pipeline(pipeline);
-    pass.set_stencil_reference(1);
     pass.set_bind_group(0, bind_group, &[offset.offset]);
     pass.set_vertex_buffer(0, gpu.mesh.slice(..));
-    pass.draw(0..SHADOW_VOLUME_VERTICES as u32, 0..gpu.count);
+    pass.draw(0..SHADOW_QUAD_VERTICES as u32, 0..gpu.count);
 
     Ok(())
 }

@@ -1,4 +1,5 @@
-//! Draws shadow volumes over opaque geometry, multiplying each covered sample once.
+//! Draws the vanilla ground disc under each caster, multiplying the visible ground by the frame's
+//! shadow colour. No depth samples are read: the disc is an ordinary depth-tested draw.
 //! Rules: `docs/reference/entity-shadows.md`.
 
 use bevy::prelude::IntoScheduleConfigs;
@@ -26,16 +27,13 @@ use bevy::{
         camera::ExtractedCamera,
         extract_resource::ExtractResourcePlugin,
         render_resource::{
-            BindGroup, BindGroupEntry, BindGroupLayoutDescriptor, BindGroupLayoutEntry,
-            BindingResource, BindingType, BlendComponent, BlendFactor, BlendOperation, BlendState,
+            BindGroup, BindGroupEntry, BindGroupLayoutDescriptor, BindGroupLayoutEntry, BindingType,
+            BlendComponent, BlendFactor, BlendOperation, BlendState,
             Buffer, BufferBindingType, BufferDescriptor, BufferId, BufferUsages,
             CachedRenderPipelineId, ColorTargetState, ColorWrites, CompareFunction,
-            DepthStencilState, Face, FragmentState, LoadOp, MultisampleState, Operations,
-            PipelineCache, PrimitiveState, RenderPassDepthStencilAttachment, RenderPassDescriptor,
-            RenderPipelineDescriptor, ShaderStages, StencilFaceState, StencilOperation,
-            StencilState, StoreOp, Texture, TextureDescriptor, TextureDimension, TextureFormat,
-            TextureSampleType, TextureUsages, TextureView, TextureViewDimension, TextureViewId,
-            VertexAttribute, VertexFormat, VertexState, VertexStepMode,
+            DepthStencilState, FragmentState, MultisampleState, PipelineCache, PrimitiveState,
+            RenderPassDescriptor, RenderPipelineDescriptor, ShaderStages, StencilState, StoreOp,
+            TextureFormat, VertexAttribute, VertexFormat, VertexState, VertexStepMode,
         },
         renderer::{RenderContext, RenderDevice},
         view::{
@@ -45,8 +43,8 @@ use bevy::{
     },
 };
 use render_model::{
-    EntityShadow, EntityShadowParams, SHADOW_VOLUME_VERTICES, entity_shadow_colour,
-    shadow_screen_rect, shadow_volume_mesh,
+    EntityShadow, EntityShadowParams, SHADOW_QUAD_VERTICES, entity_shadow_colour,
+    shadow_quad_mesh, shadow_screen_rect,
 };
 
 use {crate::scene_target::SceneTarget, render_scene::SkyKind};
