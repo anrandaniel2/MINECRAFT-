@@ -148,7 +148,9 @@ impl CubeQuadLayout {
     #[must_use]
     pub fn page_runs(self, facing: FaceMask) -> Vec<(u32, Range<u32>)> {
         let ends = self.page_ends;
-        let mut runs = Vec::new();
+        // Annotated because the merge below inspects `runs.last_mut()` before the first push, so
+        // nothing else pins the element type.
+        let mut runs: Vec<(u32, Range<u32>)> = Vec::new();
         for (slot, face) in Self::SOLID_FACE_ORDER.into_iter().enumerate() {
             if !facing.contains(face) {
                 continue;

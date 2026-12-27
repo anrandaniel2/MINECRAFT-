@@ -349,6 +349,8 @@ fn expected(case: Case, table: &[f32], _fog: [f32; 3]) -> [f32; 4] {
             let glow = mask(case.masks[0]);
             color[i] += glow[i] * glow[3] * case.mask_strength;
         }
+        // Distance fog is removed, so the case's fog amount and the atmosphere colour still reach
+        // the shader through the uniform and the instance words and must leave the pixel alone.
         let glint = if enchanted {
             let sum = (foil[0][i] + foil[1][i])
                 * render_model::ActorGlint::TINT_RGB[i]
@@ -361,8 +363,6 @@ fn expected(case: Case, table: &[f32], _fog: [f32; 3]) -> [f32; 4] {
         if !legacy {
             color[i] += glint;
         }
-        // Distance fog is removed: the case's fog amount and the atmosphere colour still reach
-        // the shader through the uniform and the instance words, and must leave the pixel alone.
         if legacy {
             color[i] += glint;
         }
