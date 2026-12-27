@@ -299,19 +299,8 @@ impl DebugContext<'_, '_> {
                     ));
                 }
             }
-            if let Some(scale) = self
-                .dynamic_scale
-                .as_deref()
-                .map(|scale| scale.0)
-                .filter(|scale| *scale < 1.0)
-            {
-                right.push(format_args!(
-                    "Adaptive resolution: {:.0}% ({}x{})",
-                    scale * 100.0,
-                    (window.physical_width() as f32 * scale).round() as u32,
-                    (window.physical_height() as f32 * scale).round() as u32
-                ));
-            }
+            // Adaptive resolution is gone, so the overlay has no scale to report: the
+            // `Display:` row above already carries the physical size the client renders at.
             right.push(format_args!(
                 "Window: {} | mouse: {}",
                 if window.focused {
