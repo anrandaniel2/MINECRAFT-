@@ -315,8 +315,13 @@ pub(in crate::chunk) fn queue_chunks(
             // Retain CPU commands and their buffer offsets without queueing their draws.
             indirect_views.push(view_entity);
             // Depth ignores tint. Even the fallback binding can use the cheaper cached shader.
+            //
+            // The culled stream compacts its args on the GPU by facing, not by page, so one
+            // submission spans every page its records name. It cannot bind a single page, so
+            // stream zero draws with the shared multi-page program, like the streams beside it,
+            // and keeps `solid_pipeline_id` for the paths that bind one page group per run.
             let early_solid = if raster && pipeline.tint_cache && !key.tint_cache {
-                let Ok(id) = pipeline.solid_variants.specialize(
+                let Ok(id) = pipeline.variants.specialize(
                     &pipeline_cache,
                     ChunkPipelineKey {
                         tint_cache: true,
@@ -327,10 +332,10 @@ pub(in crate::chunk) fn queue_chunks(
                 };
                 id
             } else {
-                solid_pipeline_id
+                pipeline_id
             };
             let pipelines = [
-                solid_pipeline_id,
+                pipeline_id,
                 pipeline_id,
                 model_pipeline_id,
                 depth_liquid_pipeline_id,
