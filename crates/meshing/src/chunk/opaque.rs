@@ -252,6 +252,14 @@ impl VisibilityMasks {
         }
     }
 
+    /// Whether every voxel that draws also fully occludes: the section holds no models, liquids,
+    /// markers or cutout material, so its only geometry is solid cubes.
+    pub(crate) fn is_fully_occluding(&self) -> bool {
+        self.geometry.x == self.occluders.x
+            && self.geometry.y == self.occluders.y
+            && self.geometry.z == self.occluders.z
+    }
+
     /// Whether the voxel fully occludes its faces; cave connectivity walks the voxels that don't.
     pub(crate) const fn occludes(&self, x: usize, y: usize, z: usize) -> bool {
         self.occluders.contains(x, y, z)
