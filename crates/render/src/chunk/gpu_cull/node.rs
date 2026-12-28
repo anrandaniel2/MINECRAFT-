@@ -319,6 +319,11 @@ pub(crate) fn late_cull(
         let mut draw_functions = draw_functions.write();
         draw_functions.prepare(world);
         for (draw_function, pipeline) in view.late_draws.into_iter().zip(view.pipelines) {
+            // A stream the opaque pass already drew must not shade twice, so its late slot is
+            // empty rather than pointing at a duplicate command.
+            let Some(draw_function) = draw_function else {
+                continue;
+            };
             let item = <Opaque3d as bevy::render::render_phase::BinnedPhaseItem>::new(
                 Opaque3dBatchSetKey {
                     draw_function,

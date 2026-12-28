@@ -393,11 +393,10 @@ pub(in crate::chunk) fn queue_chunks(
                     BinnedRenderPhaseType::NonMesh,
                 );
             }
-            let mut late_draws = gpu_cull::draw_function_ids(&draw_functions, true);
-            if raster {
-                // Stream zero's late draw is the retained page run, not a compressed one.
-                late_draws[0] = solid_indirect_draw;
-            }
+            // Stream zero never runs a compressed late draw: with the depth pass it draws the
+            // page runs in the late pass, and without it the page runs already drew this frame.
+            let mut late_draws = gpu_cull::draw_function_ids(&draw_functions, true).map(Some);
+            late_draws[0] = raster.then_some(solid_indirect_draw);
             gpu_culling.set_view(gpu_cull::GpuCullView {
                 entity: view_entity,
                 main: *view_main_entity,

@@ -127,7 +127,8 @@ pub(in crate::chunk) struct GpuCullView {
     pub(in crate::chunk) entity: Entity,
     pub(in crate::chunk) main: MainEntity,
     pub(in crate::chunk) pipelines: [CachedRenderPipelineId; STREAM_COUNT],
-    pub(in crate::chunk) late_draws: [DrawFunctionId; STREAM_COUNT],
+    /// Late draws per stream; `None` when the stream already drew this frame.
+    pub(in crate::chunk) late_draws: [Option<DrawFunctionId>; STREAM_COUNT],
 }
 
 #[derive(Resource, Default)]
