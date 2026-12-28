@@ -371,9 +371,6 @@ impl WorldStream {
     ) {
         if self.mesh_requires_geometry(key) {
             self.air_removals.remove(&key);
-            if self.mesh_cannot_be_seen(key, &pending) {
-                return;
-            }
             self.mesh_jobs.enqueue_prioritized(key, pending, startup);
         } else {
             // Air retires a queued geometry return, even when its revision is coalesced.
@@ -392,79 +389,6 @@ impl WorldStream {
                     .push(candidate);
             }
         }
-    }
-    /// Whether a mesh job for `key` could only ever produce empty output, so none is queued: every
-    /// adjacent plane is fully occluding, so nothing inside can be seen, and no mesh has been
-    /// applied for it that would need withdrawing. The verdict is read from live terrain, so
-    /// opening a face dirties the section and it is read again rather than outliving the blocks it
-    /// described. Urgent edits and the camera's own neighbourhood always queue.
-    fn mesh_cannot_be_seen(&self, key: SubChunkKey, pending: &PendingMesh) -> bool {
-        if pending.urgent || self.applied_mesh_generations.contains_key(&key) {
-            return false;
-        }
-        let camera = self.scheduler_view(self.last_camera_position).cell();
-        let camera_key =
-            SubChunkKey::new(self.authority.current_dimension(), camera[0], camera[1], camera[2]);
-        let alongside = |a: i32, b: i32| (a - b).abs() <= 1;
-        if key.dimension == camera_key.dimension
-            && alongside(key.x, camera_key.x)
-            && alongside(key.y, camera_key.y)
-            && alongside(key.z, camera_key.z)
-        {
-            return false;
-        }
-        self.section_boundary_is_sealed(key)
-    }
-
-    /// Whether every opening of `key` is backed by an opaque block in the neighbouring section:
-    /// each of the six adjacent planes is fully occluding, so no geometry inside the section can
-    /// be seen from outside and no face of it is exposed to air. A missing section, or a block
-    /// the assets do not resolve, reads as open.
-    fn section_boundary_is_sealed(&self, key: SubChunkKey) -> bool {
-        const SIDE: usize = world::SUB_CHUNK_SIDE;
-        let terrain = self.authority.terrain();
-        let assets = self.authority.runtime_assets();
-        let mode = self.authority.network_id_mode();
-        let opaque = |section: &world::SubChunk, [x, y, z]: [u8; 3]| {
-            section.runtime_id(0, x, y, z).is_some_and(|value| {
-                assets.resolve_known(mode, value).is_some_and(|block| {
-                    block
-                        .flags()
-                        .contains(assets::BlockFlags::OCCLUDES_FULL_FACE)
-                })
-            })
-        };
-        let inner = 0_u8;
-        let far = (SIDE - 1) as u8;
-        // Each axis with the sign of the face looking out of it; the plane is the other two axes.
-        for (axis, sign) in [(0_usize, -1_i32), (0, 1), (1, -1), (1, 1), (2, -1), (2, 1)] {
-            let (first, second) = ((axis + 1) % 3, (axis + 2) % 3);
-            let mut offset = [0_i32; 3];
-            offset[axis] = sign;
-            let neighbour_key = SubChunkKey::new(
-                key.dimension,
-                key.x.saturating_add(offset[0]),
-                key.y.saturating_add(offset[1]),
-                key.z.saturating_add(offset[2]),
-            );
-            let Some(neighbour) = terrain.sub_chunk(neighbour_key) else {
-                return false;
-            };
-            // The neighbour's plane facing this section: its far side for a negative sign.
-            let facing = if sign < 0 { far } else { inner };
-            for cell in 0..SIDE {
-                for row in 0..SIDE {
-                    let mut voxel = [0_u8; 3];
-                    voxel[axis] = facing;
-                    voxel[first] = cell as u8;
-                    voxel[second] = row as u8;
-                    if !opaque(neighbour, voxel) {
-                        return false;
-                    }
-                }
-            }
-        }
-        true
     }
     #[cfg(test)]
     pub(super) fn mark_light_mesh_dependents(&mut self, source: SubChunkKey, now: Instant) {
