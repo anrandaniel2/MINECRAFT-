@@ -201,69 +201,13 @@ fn mesh_sub_chunk_core<
         };
     }
     let masks = VisibilityMasks::from_facts(&facts);
+    let connectivity = cave_connectivity(&facts, |[x, y, z]| !masks.occludes(x, y, z));
     let block_bits = crate::palette_bits::NeighbourhoodBlockBits::new(
         *classifier,
         visuals,
         network_id_mode,
         neighbourhood,
     );
-    let neighbour_facts: [OnceCell<PaletteFacts<'_>>; Face::ALL.len()] =
-        std::array::from_fn(|_| OnceCell::new());
-    let palette_context = PaletteResolutionContext {
-        classifier: *classifier,
-        visuals,
-        network_id_mode,
-        neighbourhood,
-    };
-    let leaves = super::leaves::LeafOcclusion::new(
-        &block_bits,
-        options.rendering.transparent_leaves,
-        options.cutout_leaves,
-    );
-    // A section of one plain solid cube whose faces are all covered by the voxel behind them is
-    // interior: it emits nothing, so it must not pay for lighting, connectivity or merging
-    // either. Six hull passes over its own columns prove that, and only a uniform section whose
-    // block draws nothing but occluding cubes can be proven this way, so the verdict cannot hide
-    // a model, a liquid, a cutout face or a terrain marker. Sections that are not interior keep
-    // the hulls they already have.
-    let plain = match &facts.source {
-        crate::contributors::PaletteSource::Uniform(_) => {
-            let entry = facts.at(0, 0, 0);
-            entry.kind == VisualKind::Cube
-                && entry.flags.contains(
-                    assets::BlockFlags::CUBE_GEOMETRY | assets::BlockFlags::OCCLUDES_FULL_FACE,
-                )
-                && !entry
-                    .flags
-                    .contains(assets::BlockFlags::LEAF_MODEL | assets::BlockFlags::AIR)
-                && assets::TerrainMarker::from_variant(entry.kind, entry.variant).is_none()
-        }
-        _ => false,
-    };
-    let hulls = (plain && masks.is_fully_occluding()).then(|| {
-        Face::ALL.map(|face| {
-            exposed_columns(palette_context, face, &masks, &neighbour_facts, &leaves)
-        })
-    });
-    if let Some(hulls) = hulls
-        && hulls
-            .iter()
-            .all(|columns| columns.iter().all(|row| row.iter().all(|&cell| cell == 0)))
-    {
-        let connectivity = cave_connectivity(&facts, |[x, y, z]| !masks.occludes(x, y, z));
-        scratch.palette = facts.scratch;
-        return ChunkMesh {
-            cube_streams: Box::default(),
-            model_refs: Arc::from([]),
-            model_lighting: Arc::from([]),
-            model_draw_refs: Box::default(),
-            liquid_quads: Arc::from([]),
-            liquid_lighting: Arc::from([]),
-            terrain_markers: Arc::from([]),
-            connectivity,
-        };
-    }
-    let connectivity = cave_connectivity(&facts, |[x, y, z]| !masks.occludes(x, y, z));
     let lighting = crate::lighting::MeshLightingCache::new(
         classifier,
         visuals,
@@ -273,11 +217,25 @@ fn mesh_sub_chunk_core<
         &block_bits,
         options.rendering.smooth_lighting,
     );
+    let neighbour_facts: [OnceCell<PaletteFacts<'_>>; Face::ALL.len()] =
+        std::array::from_fn(|_| OnceCell::new());
+    let palette_context = PaletteResolutionContext {
+        classifier: *classifier,
+        visuals,
+        network_id_mode,
+        neighbourhood,
+    };
 
     let seasonal_coverage =
         crate::lighting::mesh_dependency_mask(classifier, visuals, network_id_mode, sub_chunk)
             .seasonal_foliage
             .then(|| super::seasonal_foliage::SeasonalCoverage::new(palette_context));
+
+    let leaves = super::leaves::LeafOcclusion::new(
+        &block_bits,
+        options.rendering.transparent_leaves,
+        options.cutout_leaves,
+    );
     let cube_streams = &mut scratch.cubes;
     let mut diagnostic_geometry = DiagnosticGeometryAccumulator::default();
     // Greedy merging reads lighting only at the current slice's visible cells, which are
@@ -288,11 +246,8 @@ fn mesh_sub_chunk_core<
     // for the whole section: only registered values are memoized, so an unregistered value is
     // still resolved, and counted as missing, every time it appears.
     let mut known_emission = std::collections::HashMap::<u32, bool>::new();
-    for (index, face) in Face::ALL.into_iter().enumerate() {
-        let columns = hulls.as_ref().map_or_else(
-            || exposed_columns(palette_context, face, &masks, &neighbour_facts, &leaves),
-            |hulls| hulls[index],
-        );
+    for face in Face::ALL {
+        let columns = exposed_columns(palette_context, face, &masks, &neighbour_facts, &leaves);
         let resolver = CubeMaterialResolver {
             context: palette_context,
             facts: &facts,
