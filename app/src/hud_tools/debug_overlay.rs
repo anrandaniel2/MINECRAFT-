@@ -301,6 +301,7 @@ fn publish_debug_overlay(
     mut presentation: ResMut<UiPresentationResource>,
     gpu_detail: Option<ResMut<render::DetailedGpuTiming>>,
     mut mod_scene: Option<ResMut<render_scene::ModRenderScene>>,
+    mut clipboard: Option<ResMut<client_shell::menu::MenuClipboard>>,
     context: DebugContext,
 ) {
     let timing_updated = state.sample_frame(time.delta());
@@ -316,6 +317,11 @@ fn publish_debug_overlay(
     let touch_toggled = presentation
         .bypass_change_detection()
         .take_touch_debug_toggle();
+    // A copy builds and reads the report without showing the overlay, so it survives a hidden
+    // overlay, the once-a-tick gate and the screen that would hide it.
+    let touch_copy = presentation
+        .bypass_change_detection()
+        .take_touch_copy_diagnostics();
     let toggled = touch_toggled
         ^ state.restore_visibility
         ^ (!menu.is_some_and(client_shell::menu::MenuRuntime::is_remapping_key)
@@ -358,14 +364,15 @@ fn publish_debug_overlay(
     {
         detail.0 = wanted;
     }
-    if !state.visible {
+    if !state.visible && !touch_copy {
         return;
     }
     let tick = time.elapsed().as_nanos() / simulation_clock::TICK_DURATION.as_nanos();
-    if !toggled && state.diagnostic_tick == Some(tick) {
+    if !toggled && !touch_copy && state.diagnostic_tick == Some(tick) {
         return;
     }
-    if let (Some(player), Some(ui)) = (context.player.as_deref(), context.ui.as_deref())
+    if !touch_copy
+        && let (Some(player), Some(ui)) = (context.player.as_deref(), context.ui.as_deref())
         && !presentation.debug_overlay_allowed(player, ui)
     {
         return;
@@ -423,6 +430,19 @@ fn publish_debug_overlay(
     lines.left.push("");
     lines.left.push(state.bindings.hint());
     let mut published = Some(lines.finish());
+    if touch_copy
+        && let (Some(report), Some(clipboard)) = (published.as_ref(), clipboard.as_deref_mut())
+    {
+        clipboard.write_text(diagnostics_text(report));
+    }
+    if !state.visible {
+        // The copy reads the rows; the hidden overlay still shows nothing, so the built rows go
+        // back to the spare buffers instead of becoming a publication.
+        if let Some(built) = published {
+            state.staging = built;
+        }
+        return;
+    }
     let first_publication = !state.publication_present;
     let changed = presentation
         .bypass_change_detection()
@@ -441,6 +461,26 @@ fn publish_debug_overlay(
         );
     }
     state.publication_present = true;
+}
+
+/// Joins the overlay's finished rows into the plain-text report the utility menu copies, so the
+/// clipboard carries exactly what the screen shows.
+fn diagnostics_text(lines: &DebugLines) -> String {
+    let mut text = String::with_capacity(2_048);
+    let _ = writeln!(
+        text,
+        "{} {} | protocol {}",
+        launcher::PRODUCT_NAME,
+        env!("CARGO_PKG_VERSION"),
+        protocol::GAME_VERSION
+    );
+    for row in lines.left.iter().chain(lines.right.iter()) {
+        if row.is_empty() {
+            continue;
+        }
+        let _ = writeln!(text, "{row}");
+    }
+    text
 }
 
 /// Inputs that determine the chunk-border vertex buffer.

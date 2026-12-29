@@ -75,6 +75,8 @@ pub mod touch {
     pub const DEBUG_OVERLAY: u16 = 38;
     pub const PLAYER_LIST: u16 = 39;
     pub const DISMISS_UTILITIES: u16 = 40;
+    /// Copies the debug overlay's report to the clipboard; a dropdown action only.
+    pub const COPY_DIAGNOSTICS: u16 = 42;
     /// The classic D-pad; the contact delta is the digital direction of the cell under the
     /// finger, positive Y forward.
     pub const DPAD: u16 = 41;

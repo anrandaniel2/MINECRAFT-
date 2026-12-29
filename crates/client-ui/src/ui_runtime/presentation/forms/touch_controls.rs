@@ -40,6 +40,7 @@ const UTILITY_ACTIONS: &[(&str, u16)] = &[
     ("emote", touch::EMOTE),
     ("debug_overlay", touch::DEBUG_OVERLAY),
     ("player_list", touch::PLAYER_LIST),
+    ("copy_diagnostics", touch::COPY_DIAGNOSTICS),
     ("dismiss_utilities", touch::DISMISS_UTILITIES),
 ];
 
@@ -49,6 +50,7 @@ pub(in super::super) struct TouchControls {
     mode: TouchControlMode,
     utilities_open: bool,
     debug_toggle_pending: bool,
+    copy_diagnostics_pending: bool,
     editor: Option<mod_ui::HudEditor>,
     /// Geometry last installed in the editor, independent of ordinary HUD paints.
     editor_viewport: Option<([f32; 2], f32, ui::SafeArea)>,

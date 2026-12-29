@@ -75,6 +75,16 @@ impl UiPresentationRuntime {
     pub fn take_touch_debug_toggle(&mut self) -> bool {
         std::mem::take(&mut self.screens.touch.debug_toggle_pending)
     }
+
+    /// Requests one clipboard copy of the diagnostics report.
+    pub fn request_touch_copy_diagnostics(&mut self) {
+        self.screens.touch.copy_diagnostics_pending = true;
+    }
+
+    /// Consumes a pending copy request once, so one tap copies one report.
+    pub fn take_touch_copy_diagnostics(&mut self) -> bool {
+        std::mem::take(&mut self.screens.touch.copy_diagnostics_pending)
+    }
 }
 
 /// Applies the same saved or draft control positions to painting and roster avoidance, and
