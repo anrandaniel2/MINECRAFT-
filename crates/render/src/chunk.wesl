@@ -122,6 +122,10 @@ struct VertexOutput {
     // Cinnabar masks: inverted glow and emissive references (zero names none) and strength bits.
     @if(!ENHANCED)
     @location(13) @interpolate(flat) masks: vec3<u32>,
+    // The quad's greedy UV limit, resolved from `quad_shape` once per vertex: it is the same
+    // constant for all four corners, so a fragment clamps with a `min` instead of decoding the
+    // shape word again.
+    @location(14) @interpolate(flat) uv_limit: vec2<f32>,
 }
 
 /// World position of a fragment: interpolated directly when Enhanced displaces vertices, and
@@ -276,7 +280,7 @@ fn quad_shape_normal(shape: u32) -> vec3<f32> {
     return face_normal(shape & 7u);
 }
 
-/// `greedy_uv_limit` of a packed quad.
+/// `greedy_uv_limit` of a packed quad; the vertex stage resolves it into `uv_limit`.
 fn quad_shape_uv_limit(shape: u32) -> vec2<f32> {
     let width = f32(((shape >> 3u) & 15u) + 1u);
     let height = f32(((shape >> 7u) & 15u) + 1u);
@@ -473,6 +477,7 @@ fn sealed_cube_vertex(vertex_index: u32, instance_index: u32, seal_pixels: f32) 
     out.uv = greedy_uv(face, corner_position, width, height, uv_flags);
     out.frame_blend = animation_sample.blend;
     out.quad_shape = pack_quad_shape(face, width, height, uv_flags);
+    out.uv_limit = quad_shape_uv_limit(out.quad_shape);
     out.current_texture = animation_sample.current_texture;
     out.material_flags = material.flags;
     @if(!ENHANCED)
@@ -797,8 +802,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> @location(0
     let uv_dy = dpdy(in.uv);
     if (!material_face_is_visible(in.material_flags, front)) { discard; }
     // The colour, coverage and material-mask paths all want the face-clamped coordinate, so it is
-    // formed once here instead of a `quad_shape_uv_limit` switch in each of them.
-    let uv = clamp(in.uv, vec2(0.0), quad_shape_uv_limit(in.quad_shape));
+    // formed once here against the quad's flat limit instead of once per path.
+    let uv = clamp(in.uv, vec2(0.0), in.uv_limit);
     var sampled = sample_cube_texture(in, uv, uv_dx, uv_dy);
     @if(!ALPHA_TO_COVERAGE)
     if ((in.material_flags & (1u << 8u)) != 0u && sampled.a < TERRAIN_ALPHA_THRESHOLD) {
@@ -896,7 +901,7 @@ fn fragment_solid(in: VertexOutput) -> @location(0) vec4<f32> {
     @if(!OPAQUE_OVERDRAW)
     let uv_dy = dpdy(in.uv);
     @if(!OPAQUE_OVERDRAW)
-    let uv = clamp(in.uv, vec2(0.0), quad_shape_uv_limit(in.quad_shape));
+    let uv = clamp(in.uv, vec2(0.0), in.uv_limit);
     @if(!OPAQUE_OVERDRAW)
     return shade_cube(in, sample_cube_texture(in, uv, uv_dx, uv_dy), uv, uv_dx, uv_dy);
 }
