@@ -98,6 +98,8 @@ mod primitive_shapes;
 pub use primitive_shapes::PrimitiveShapesRenderPlugin;
 mod render_bounds;
 mod render_scale;
+mod scene_tail;
+pub use scene_tail::SceneTailRenderPlugin;
 mod strict_webgpu;
 pub use render_scale::{
     RenderScaleOutput, RenderScaleSharpen, RenderScaleSystems, RenderScaleUpscale,

@@ -1,4 +1,5 @@
-//! Draws shadow volumes over opaque geometry, multiplying each covered sample once.
+//! Draws the vanilla ground disc under each caster, multiplying the visible ground by the frame's
+//! shadow colour. No depth samples are read: the disc is an ordinary depth-tested draw.
 //! Rules: `docs/reference/entity-shadows.md`.
 
 use bevy::prelude::IntoScheduleConfigs;
@@ -25,17 +26,15 @@ use bevy::{
         Render, RenderApp, RenderSystems,
         camera::ExtractedCamera,
         extract_resource::ExtractResourcePlugin,
+        render_phase::TrackedRenderPass,
         render_resource::{
-            BindGroup, BindGroupEntry, BindGroupLayoutDescriptor, BindGroupLayoutEntry,
-            BindingResource, BindingType, BlendComponent, BlendFactor, BlendOperation, BlendState,
+            BindGroup, BindGroupEntry, BindGroupLayoutDescriptor, BindGroupLayoutEntry, BindingType,
+            BlendComponent, BlendFactor, BlendOperation, BlendState,
             Buffer, BufferBindingType, BufferDescriptor, BufferId, BufferUsages,
             CachedRenderPipelineId, ColorTargetState, ColorWrites, CompareFunction,
-            DepthStencilState, Face, FragmentState, LoadOp, MultisampleState, Operations,
-            PipelineCache, PrimitiveState, RenderPassDepthStencilAttachment, RenderPassDescriptor,
-            RenderPipelineDescriptor, ShaderStages, StencilFaceState, StencilOperation,
-            StencilState, StoreOp, Texture, TextureDescriptor, TextureDimension, TextureFormat,
-            TextureSampleType, TextureUsages, TextureView, TextureViewDimension, TextureViewId,
-            VertexAttribute, VertexFormat, VertexState, VertexStepMode,
+            DepthStencilState, FragmentState, MultisampleState, PipelineCache, PrimitiveState,
+            RenderPassDescriptor, RenderPipelineDescriptor, ShaderStages, StencilState, StoreOp,
+            TextureFormat, VertexAttribute, VertexFormat, VertexState, VertexStepMode,
         },
         renderer::{RenderContext, RenderDevice},
         view::{
@@ -45,8 +44,8 @@ use bevy::{
     },
 };
 use render_model::{
-    EntityShadow, EntityShadowParams, SHADOW_VOLUME_VERTICES, entity_shadow_colour,
-    shadow_screen_rect, shadow_volume_mesh,
+    EntityShadow, EntityShadowParams, SHADOW_QUAD_VERTICES, entity_shadow_colour,
+    shadow_quad_mesh, shadow_screen_rect,
 };
 
 use {crate::scene_target::SceneTarget, render_scene::SkyKind};
@@ -112,7 +111,7 @@ fn has_shadow_work(scene: Res<EntityShadowScene>, gpu: Res<EntityShadowGpu>) -> 
 
 /// Orders shadows after all opaque terrain and before transparent geometry.
 pub(crate) fn install_graph(world: &mut World) {
-    if world.contains_resource::<ShadowPassInstalled>() {
+    if world.contains_resource::<ShadowPassInstalled>() || crate::scene_tail::installed(world) {
         return;
     }
     let installed = world
@@ -137,14 +136,19 @@ pub(crate) fn install_graph(world: &mut World) {
 #[derive(Resource)]
 struct ShadowPassInstalled;
 
+/// Whether shadows still draw into their own pass, so the tail must leave them alone.
+pub(crate) fn node_installed(world: &World) -> bool {
+    world.contains_resource::<ShadowPassInstalled>()
+}
+
 /// Encodes the shadow pass only when casters were uploaded; the pass draws nothing otherwise.
 fn shadows_uploaded(gpu: Option<Res<EntityShadowGpu>>) -> bool {
     gpu.is_some_and(|gpu| gpu.count != 0)
 }
 
 mod gpu;
-mod node;
-mod view;
+pub(crate) mod node;
+pub(crate) mod view;
 use gpu::*;
 use view::*;
 

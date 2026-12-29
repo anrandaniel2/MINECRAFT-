@@ -19,7 +19,7 @@ fn cloud_pipeline_is_transparent_depth_aware_and_specializes_from_each_view() {
                     CloudPipelineKey {
                         msaa,
                         hdr,
-                        gamma: crate::chunk::transparent::gamma_pass::opaque_gamma(hdr, false),
+                        gamma: crate::scene_target::opaque_gamma(hdr, false),
                     },
                 )
                 .unwrap();

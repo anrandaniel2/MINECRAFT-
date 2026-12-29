@@ -566,10 +566,7 @@ fn queue_particles(
                     msaa: *msaa,
                     hdr: extracted_camera.hdr,
                     material,
-                    gamma: crate::chunk::transparent::gamma_pass::opaque_gamma(
-                        extracted_camera.hdr,
-                        false,
-                    ),
+                    gamma: crate::scene_target::opaque_gamma(extracted_camera.hdr, false),
                 },
             ) else {
                 continue;
@@ -930,7 +927,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for ParticlePipeline {
                     msaa: view.msaa,
                     hdr: view.hdr,
                     material,
-                    gamma: crate::chunk::transparent::gamma_pass::opaque_gamma(view.hdr, false),
+                    gamma: crate::scene_target::opaque_gamma(view.hdr, false),
                 },
             )?);
         }

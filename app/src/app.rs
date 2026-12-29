@@ -766,6 +766,8 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
         render::install_main_phase_spans(&mut app);
     }
     app.add_plugins((
+        // Registered first: the families it hosts skip their own passes when it is installed.
+        render::SceneTailRenderPlugin,
         ActorRenderPlugin,
         AtmospherePlugin,
         ChunkRenderPlugin::with_budget(

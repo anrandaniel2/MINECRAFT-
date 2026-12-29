@@ -43,7 +43,7 @@ struct TouchFrame {
 fn utility_choice(hit_id: u16) -> bool {
     matches!(
         hit_id,
-        touch::EMOTE | touch::DEBUG_OVERLAY | touch::PLAYER_LIST
+        touch::EMOTE | touch::DEBUG_OVERLAY | touch::PLAYER_LIST | touch::COPY_DIAGNOSTICS
     )
 }
 
@@ -273,6 +273,10 @@ pub(crate) fn drive_gameplay_touch_targets(
                 touch::DISMISS_UTILITIES => presentation.close_touch_utilities(),
                 touch::EMOTE => {
                     ui.emotes_mut().open();
+                    presentation.close_touch_utilities();
+                }
+                touch::COPY_DIAGNOSTICS => {
+                    presentation.request_touch_copy_diagnostics();
                     presentation.close_touch_utilities();
                 }
                 _ => {

@@ -48,6 +48,12 @@ struct AtmosphereUniform {
 @group(0) @binding(NATIVE_LEAF_TEXTURE_BINDING_3) var native_leaf_textures_page_3: texture_2d_array<f32>;
 @group(0) @binding(NATIVE_LEAF_TEXTURE_BINDING_4) var native_leaf_textures_page_4: texture_2d_array<f32>;
 @group(0) @binding(NATIVE_LEAF_SAMPLER_BINDING) var native_leaf_sampler: sampler;
+// Opaque terrain binds the one page its draw drew, so the fragment reads that page instead of
+// branching across every page array; masks keep the all-pages path below.
+@if(PAGE_DRAW_STATE)
+@group(0) @binding(PAGE_TEXTURE_BINDING) var page_block_texture: texture_2d_array<f32>;
+@if(PAGE_DRAW_STATE)
+@group(0) @binding(PAGE_LEAF_TEXTURE_BINDING) var page_leaf_texture: texture_2d_array<f32>;
 
 struct AnimationFrameSampleGpu {
     current_texture: u32,
@@ -85,9 +91,14 @@ struct VertexOutput {
     @location(5) @interpolate(flat) biome_record: u32,
     @location(6) @interpolate(flat) next_texture: u32,
     @location(7) @interpolate(flat) frame_blend: f32,
+    // A quad's origin is the same for all of its vertices, so the ordinary path rides it as one
+    // flat triple and reconstructs world position with a single add instead of interpolating it.
+    @if(ENHANCED)
     @location(8) world_position: vec3<f32>,
-    // Only Enhanced shading reads the baked lightmap colour; vanilla samples the
-    // native table from `native_light_levels` per fragment.
+    @if(!ENHANCED)
+    @location(8) @interpolate(flat) chunk_origin: vec3<f32>,
+    // Only Enhanced shading reads the baked lightmap colour; the ordinary variant resolves
+    // the native table either per vertex or from `native_light_levels` per fragment.
     @if(ENHANCED)
     @location(9) lighting: vec3<f32>,
     @if(ENHANCED)
@@ -96,7 +107,13 @@ struct VertexOutput {
     @location(11) ambient_occlusion: f32,
     @if(ENHANCED)
     @location(12) @interpolate(flat) surface_class: u32,
-    @if(!ENHANCED)
+    // The ordinary variant resolves the lightmap and its point lights per vertex, the way
+    // installed RenderChunk does, so a fragment interpolates the finished response instead of
+    // repeating a table fetch and a source loop for every pixel. Location 9 is free there and
+    // Enhanced keeps its own use of it.
+    @if(!ENHANCED && NATIVE_VERTEX_TERRAIN_LIGHT)
+    @location(9) terrain_light: vec3<f32>,
+    @if(!ENHANCED && !NATIVE_VERTEX_TERRAIN_LIGHT)
     @location(10) native_light_levels: vec2<f32>,
     @if(!ENHANCED)
     @location(11) native_ao_face: f32,
@@ -105,6 +122,19 @@ struct VertexOutput {
     // Cinnabar masks: inverted glow and emissive references (zero names none) and strength bits.
     @if(!ENHANCED)
     @location(13) @interpolate(flat) masks: vec3<u32>,
+    // The quad's greedy UV limit, resolved from `quad_shape` once per vertex: it is the same
+    // constant for all four corners, so a fragment clamps with a `min` instead of decoding the
+    // shape word again.
+    @location(14) @interpolate(flat) uv_limit: vec2<f32>,
+}
+
+/// World position of a fragment: interpolated directly when Enhanced displaces vertices, and
+/// reconstructed from the quad's flat origin otherwise.
+fn fragment_world_position(in: VertexOutput) -> vec3<f32> {
+    @if(ENHANCED)
+    return in.world_position;
+    @if(!ENHANCED)
+    return in.local_position + in.chunk_origin;
 }
 
 fn quad_corner(face: u32, corner: u32, origin: vec3<f32>, width: f32, height: f32) -> vec3<f32> {
@@ -250,7 +280,7 @@ fn quad_shape_normal(shape: u32) -> vec3<f32> {
     return face_normal(shape & 7u);
 }
 
-/// `greedy_uv_limit` of a packed quad.
+/// `greedy_uv_limit` of a packed quad; the vertex stage resolves it into `uv_limit`.
 fn quad_shape_uv_limit(shape: u32) -> vec2<f32> {
     let width = f32(((shape >> 3u) & 15u) + 1u);
     let height = f32(((shape >> 7u) & 15u) + 1u);
@@ -447,6 +477,7 @@ fn sealed_cube_vertex(vertex_index: u32, instance_index: u32, seal_pixels: f32) 
     out.uv = greedy_uv(face, corner_position, width, height, uv_flags);
     out.frame_blend = animation_sample.blend;
     out.quad_shape = pack_quad_shape(face, width, height, uv_flags);
+    out.uv_limit = quad_shape_uv_limit(out.quad_shape);
     out.current_texture = animation_sample.current_texture;
     out.material_flags = material.flags;
     @if(!ENHANCED)
@@ -454,7 +485,10 @@ fn sealed_cube_vertex(vertex_index: u32, instance_index: u32, seal_pixels: f32) 
     out.local_position = local_position;
     out.biome_record = u32(cube.chunk_origin.w);
     out.next_texture = animation_sample.next_texture;
+    @if(ENHANCED)
     out.world_position = world_position;
+    @if(!ENHANCED)
+    out.chunk_origin = vec3<f32>(cube.chunk_origin.xyz);
     let ao = material_ambient_occlusion(light_ao_factor((light_sample >> 8u) & 7u), material.flags);
     let dimming = material_face_shade(face_normal(face), (light_sample & 2048u) != 0u, material.flags);
     @if(ENHANCED)
@@ -463,11 +497,19 @@ fn sealed_cube_vertex(vertex_index: u32, instance_index: u32, seal_pixels: f32) 
     out.sky_light = sky_illumination(light_sample);
     @if(ENHANCED)
     out.ambient_occlusion = ao;
-    // Native RenderChunk samples its gamma lightmap after applying vertex AO.
-    // Retain separate level and AO interpolants: table lookup occurs in the
-    // fragment stage, not before interpolating its nonlinear RGB output.
-    @if(!ENHANCED)
+    // Native RenderChunk samples its gamma lightmap after applying vertex AO. The ordinary
+    // variant now does the same: this corner resolves the table response and its live point
+    // lights once, and the fragment interpolates that finished colour. The fallback keeps the
+    // separate level and AO interpolants for the per-fragment table lookup.
+    @if(!ENHANCED && !NATIVE_VERTEX_TERRAIN_LIGHT)
     out.native_light_levels = terrain_light_levels(light_sample);
+    // Depth-only and overdraw variants never shade colour, so they keep the fetch and the
+    // source loop out of their vertex stage too.
+    @if(!ENHANCED && !ENHANCED_SHADOW && !OPAQUE_OVERDRAW && NATIVE_VERTEX_TERRAIN_LIGHT)
+    out.terrain_light = point_lit_terrain_light_colour(
+        terrain_light_levels(light_sample),
+        world_position,
+    );
     @if(!ENHANCED)
     out.native_ao_face = material_ao_shade(ao * dimming, material.ao_exponent);
     @if(!ENHANCED)
@@ -520,7 +562,7 @@ fn sealed_cube_vertex(vertex_index: u32, instance_index: u32, seal_pixels: f32) 
     out.uv = greedy_uv(face, corner_position + moved, width, height, uv_flags);
     @if(!ENHANCED_SHADOW)
     out.local_position += shift;
-    @if(!ENHANCED_SHADOW)
+    @if(!ENHANCED_SHADOW && ENHANCED)
     out.world_position += shift;
     return out;
 }
@@ -603,7 +645,22 @@ fn sample_texture_ref(
     return textureSampleGrad(native_leaf_textures_page_4, block_sampler, coordinate, layer, uv_dx * scale, uv_dy * scale);
 }
 
+// `CINNABAR_TERRAIN_ABLATE=texture` removes the block and leaf fetch entirely.
 fn sample_material_texture_ref(
+    texture_ref: u32,
+    uv: vec2<f32>,
+    uv_dx: vec2<f32>,
+    uv_dy: vec2<f32>,
+    material_flags: u32,
+) -> vec4<f32> {
+    @if(ABLATE_TEXTURE)
+    return vec4(1.0);
+    @if(!ABLATE_TEXTURE)
+    return full_sample_material_texture_ref(texture_ref, uv, uv_dx, uv_dy, material_flags);
+}
+
+@if(!ABLATE_TEXTURE)
+fn full_sample_material_texture_ref(
     texture_ref: u32,
     uv: vec2<f32>,
     uv_dx: vec2<f32>,
@@ -633,18 +690,16 @@ fn sample_material_texture_ref(
     return sample_texture_ref(texture_ref, uv, uv_dx, uv_dy);
 }
 
+// Distance fog is removed: the amount is a constant zero, so every caller's `mix` collapses to
+// its lit colour and no terrain fragment pays the square root, the divide, the fog-start compare
+// or the extra uniform reads any more. The `CINNABAR_TERRAIN_ABLATE=fog` key stays in
+// `chunk/pipeline/ablation.rs` beside the other switches; the shader no longer branches on it.
 fn distance_fog_amount(world_position: vec3<f32>) -> f32 {
-    let distance_to_camera = distance(world_position, view.world_position);
-    return clamp(
-        (distance_to_camera - atmosphere.fog_color_start.w)
-            / max(atmosphere.fog_end_time.x - atmosphere.fog_color_start.w, 0.0001),
-        0.0,
-        1.0,
-    );
+    return 0.0;
 }
 
 fn apply_distance_fog(colour: vec3<f32>, world_position: vec3<f32>) -> vec3<f32> {
-    return mix(colour, atmosphere.fog_color_start.rgb, distance_fog_amount(world_position));
+    return colour;
 }
 
 // Current atlas creation/upload uses RGBA8_UNORM,
@@ -652,6 +707,9 @@ fn apply_distance_fog(colour: vec3<f32>, world_position: vec3<f32>) -> vec3<f32>
 // Installed 1.26.51.01 RenderChunk Metal applies palette, AO and lightmap,
 // then gamma fog, without a transfer function. Preserve Bevy's existing
 // sRGB texture/output contract at the renderer boundary, not in its lighting.
+// Distance fog is removed, so `native_leaf_colour`, `native_cube_colour` and
+// `native_masked_cube_colour` return the whole product; their `fog_gamma` and `fog_amount`
+// parameters stay so the pixel fixtures that call them keep one shape.
 fn native_leaf_colour(
     texture_gamma: vec3<f32>,
     tint_gamma: vec3<f32>,
@@ -661,11 +719,10 @@ fn native_leaf_colour(
     fog_amount: f32,
 ) -> vec3<f32> {
     let lit_gamma = ((texture_gamma * tint_gamma) * ao_face) * lightmap_gamma;
-    let fogged = mix(lit_gamma, fog_gamma, fog_amount);
     @if(NATIVE_GAMMA_BLEND)
-    return fogged;
+    return lit_gamma;
     @if(!NATIVE_GAMMA_BLEND)
-    return tint_to_linear(vec4(fogged, 1.0)).rgb;
+    return tint_to_linear(vec4(lit_gamma, 1.0)).rgb;
 }
 
 // Cinnabar material masks of a face: glow RGB added after lighting, and the weight with which
@@ -679,11 +736,11 @@ struct CubeMasks {
 @if(!ENHANCED)
 fn cube_masks(@if(!ENHANCED)
 in: VertexOutput, @if(!ENHANCED)
+uv: vec2<f32>, @if(!ENHANCED)
 uv_dx: vec2<f32>, @if(!ENHANCED)
 uv_dy: vec2<f32>) -> CubeMasks {
     var masks = CubeMasks(vec3(0.0), 0.0);
     let strength = bitcast<f32>(in.masks.z);
-    let uv = clamp(in.uv, vec2(0.0), quad_shape_uv_limit(in.quad_shape));
     // Explicit gradients keep these samples valid inside the branches.
     if (in.masks.x != 0u) {
         let glow = sample_material_texture_ref(material_mask_reference(in.masks.x), uv, uv_dx, uv_dy, 0u);
@@ -701,7 +758,18 @@ fn native_cube_colour(
     texture: vec4<f32>, flags: u32, tint_gamma: vec3<f32>,
     ao_face: f32, lightmap_gamma: vec3<f32>, fog_gamma: vec3<f32>, fog_amount: f32,
 ) -> vec4<f32> {
-    return native_masked_cube_colour(texture, flags, tint_gamma, ao_face, lightmap_gamma, fog_gamma, fog_amount, CubeMasks(vec3(0.0), 0.0));
+    // Zero masks make both `mix` calls the identity, so the lit product is formed directly
+    // rather than blending toward 1.0 twice and adding a zero glow.
+    let overlay = material_uses_overlay_mask(flags);
+    let masked_tint = select(tint_gamma, mix(vec3(1.0), tint_gamma, texture.a), overlay);
+    let lit_gamma = ((texture.rgb * masked_tint) * ao_face) * lightmap_gamma;
+    let alpha = select(texture.a, 1.0, overlay || material_uses_native_leaf_colour(flags));
+    @if(NATIVE_GAMMA_BLEND)
+    return vec4(lit_gamma, alpha);
+    @if(!NATIVE_GAMMA_BLEND)
+    let colour = tint_to_linear(vec4(lit_gamma, 1.0)).rgb;
+    @if(!NATIVE_GAMMA_BLEND)
+    return vec4(colour, alpha);
 }
 
 // `native_cube_colour` with a face's Cinnabar masks applied.
@@ -716,15 +784,14 @@ fn native_masked_cube_colour(
     // Apply this in the same gamma domain as the native terrain product.
     let overlay = material_uses_overlay_mask(flags);
     let masked_tint = select(tint_gamma, mix(vec3(1.0), tint_gamma, texture.a), overlay);
-    // Emissive texels skip the face shade and lightmap; glow adds after lighting, before fog.
+    // Emissive texels skip the face shade and lightmap; glow adds after lighting.
     let lit_gamma = ((texture_gamma * masked_tint) * mix(ao_face, 1.0, masks.unlit))
         * mix(lightmap_gamma, vec3(1.0), masks.unlit) + masks.glow;
-    let fogged = mix(lit_gamma, fog_gamma, fog_amount);
     let alpha = select(texture.a, 1.0, overlay || material_uses_native_leaf_colour(flags));
     @if(NATIVE_GAMMA_BLEND)
-    return vec4(fogged, alpha);
+    return vec4(lit_gamma, alpha);
     @if(!NATIVE_GAMMA_BLEND)
-    let colour = tint_to_linear(vec4(fogged, 1.0)).rgb;
+    let colour = tint_to_linear(vec4(lit_gamma, 1.0)).rgb;
     @if(!NATIVE_GAMMA_BLEND)
     return vec4(colour, alpha);
 }
@@ -734,7 +801,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> @location(0
     let uv_dx = dpdx(in.uv);
     let uv_dy = dpdy(in.uv);
     if (!material_face_is_visible(in.material_flags, front)) { discard; }
-    var sampled = sample_cube_texture(in, uv_dx, uv_dy);
+    // The colour, coverage and material-mask paths all want the face-clamped coordinate, so it is
+    // formed once here against the quad's flat limit instead of once per path.
+    let uv = clamp(in.uv, vec2(0.0), in.uv_limit);
+    var sampled = sample_cube_texture(in, uv, uv_dx, uv_dy);
     @if(!ALPHA_TO_COVERAGE)
     if ((in.material_flags & (1u << 8u)) != 0u && sampled.a < TERRAIN_ALPHA_THRESHOLD) {
         discard;
@@ -744,7 +814,6 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> @location(0
     @if(ALPHA_TO_COVERAGE)
     if ((in.material_flags & (1u << 8u)) != 0u) {
         // Same face-clamped coordinates as the colour sample, so sealed edges never reach outside the face.
-        let uv = clamp(in.uv, vec2(0.0), quad_shape_uv_limit(in.quad_shape));
         let frame_blend = in.frame_blend;
         var cutout = cube_alpha_footprint(in.current_texture, uv, uv_dx, uv_dy, sampled, in.material_flags);
         if (frame_blend > 0.0) {
@@ -756,7 +825,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> @location(0
     @if(OPAQUE_OVERDRAW)
     return vec4(1.0);
     @if(!OPAQUE_OVERDRAW)
-    let shaded = shade_cube(in, sampled, uv_dx, uv_dy);
+    let shaded = shade_cube(in, sampled, uv, uv_dx, uv_dy);
     @if(!OPAQUE_OVERDRAW && ALPHA_TO_COVERAGE)
     return vec4(shaded.rgb, coverage);
     @if(!OPAQUE_OVERDRAW && !ALPHA_TO_COVERAGE)
@@ -832,25 +901,77 @@ fn fragment_solid(in: VertexOutput) -> @location(0) vec4<f32> {
     @if(!OPAQUE_OVERDRAW)
     let uv_dy = dpdy(in.uv);
     @if(!OPAQUE_OVERDRAW)
-    return shade_cube(in, sample_cube_texture(in, uv_dx, uv_dy), uv_dx, uv_dy);
+    let uv = clamp(in.uv, vec2(0.0), in.uv_limit);
+    @if(!OPAQUE_OVERDRAW)
+    return shade_cube(in, sample_cube_texture(in, uv, uv_dx, uv_dy), uv, uv_dx, uv_dy);
 }
 
 // Sealed quad edges extend past the face, so their pixels clamp to its edge texels.
-fn sample_cube_texture(in: VertexOutput, uv_dx: vec2<f32>, uv_dy: vec2<f32>) -> vec4<f32> {
-    let uv = clamp(in.uv, vec2(0.0), quad_shape_uv_limit(in.quad_shape));
+fn sample_cube_texture(in: VertexOutput, uv: vec2<f32>, uv_dx: vec2<f32>, uv_dy: vec2<f32>) -> vec4<f32> {
     let frame_blend = in.frame_blend;
-    let current_sample = sample_material_texture_ref(in.current_texture, uv, uv_dx, uv_dy, in.material_flags);
+    let current_sample = bound_page_sample(in.current_texture, uv, uv_dx, uv_dy, in.material_flags);
     var sampled = current_sample;
     if (frame_blend > 0.0) {
-        let next_sample = sample_material_texture_ref(in.next_texture, uv, uv_dx, uv_dy, in.material_flags);
+        let next_sample = bound_page_sample(in.next_texture, uv, uv_dx, uv_dy, in.material_flags);
         sampled = mix(current_sample, next_sample, frame_blend);
     }
     return sampled;
 }
 
+// `CINNABAR_TERRAIN_ABLATE=texture` removes the fetch in both shapes.
+@if(!PAGE_DRAW_STATE)
+fn bound_page_sample(
+    texture_ref: u32,
+    uv: vec2<f32>,
+    uv_dx: vec2<f32>,
+    uv_dy: vec2<f32>,
+    material_flags: u32,
+) -> vec4<f32> {
+    return sample_material_texture_ref(texture_ref, uv, uv_dx, uv_dy, material_flags);
+}
+
+/// Samples the single page this draw bound: one leaf test replaces the page branch, and the
+/// gradient scale still comes from the reference because the quad wrap is per fragment.
+@if(PAGE_DRAW_STATE)
+fn bound_page_sample(
+    texture_ref: u32,
+    uv: vec2<f32>,
+    uv_dx: vec2<f32>,
+    uv_dy: vec2<f32>,
+    material_flags: u32,
+) -> vec4<f32> {
+    @if(ABLATE_TEXTURE)
+    return vec4(1.0);
+    // Enhanced resolves surfaces its own way; keep the all-pages path until it is measured.
+    @if(!ABLATE_TEXTURE && ENHANCED)
+    return sample_material_texture_ref(texture_ref, uv, uv_dx, uv_dy, material_flags);
+    @if(!ABLATE_TEXTURE && !ENHANCED)
+    let coordinate = texture_cube_uv(texture_ref, uv);
+    @if(!ABLATE_TEXTURE && !ENHANCED)
+    let layer = texture_layer(texture_ref);
+    @if(!ABLATE_TEXTURE && !ENHANCED)
+    let scale = texture_gradient_scale(texture_ref);
+    @if(!ABLATE_TEXTURE && !ENHANCED)
+    if (material_uses_native_leaf_colour(material_flags)) {
+        return textureSampleGrad(page_leaf_texture, native_leaf_sampler, coordinate, layer, uv_dx * scale, uv_dy * scale);
+    }
+    @if(!ABLATE_TEXTURE && !ENHANCED)
+    return textureSampleGrad(page_block_texture, block_sampler, coordinate, layer, uv_dx * scale, uv_dy * scale);
+}
+
 // Mixed records mesh one-block faces the vertex blend owns, so fragments skip the lattice.
+// `CINNABAR_TERRAIN_ABLATE=tint` compiles the terrain fragment without the biome tint.
 @if(!ENHANCED)
 fn ordinary_cube_tint_gamma(@if(!ENHANCED)
+in: VertexOutput) -> vec3<f32> {
+    @if(ABLATE_TINT)
+    return vec3(1.0);
+    @if(!ABLATE_TINT)
+    return full_ordinary_cube_tint_gamma(in);
+}
+
+@if(!ENHANCED && !ABLATE_TINT)
+fn full_ordinary_cube_tint_gamma(@if(!ENHANCED)
 in: VertexOutput) -> vec3<f32> {
     if (in.uniform_tint_gamma.a != 0.0) { return in.uniform_tint_gamma.rgb; }
     var tint_gamma = vec3(1.0);
@@ -861,14 +982,14 @@ in: VertexOutput) -> vec3<f32> {
             in.material_flags,
             in.biome_record,
             in.local_position - quad_shape_normal(in.quad_shape) * 0.001,
-            round(in.world_position - in.local_position),
+            in.chunk_origin,
         ).rgb;
     }
     return tint_gamma;
 }
 
 // `uv_dx` and `uv_dy` come from the fragment entry, before any discard.
-fn shade_cube(in: VertexOutput, sampled: vec4<f32>, uv_dx: vec2<f32>, uv_dy: vec2<f32>) -> vec4<f32> {
+fn shade_cube(in: VertexOutput, sampled: vec4<f32>, uv: vec2<f32>, uv_dx: vec2<f32>, uv_dy: vec2<f32>) -> vec4<f32> {
     @if(ENHANCED)
     let colour = apply_material_tint(
         sampled,
@@ -892,22 +1013,40 @@ fn shade_cube(in: VertexOutput, sampled: vec4<f32>, uv_dx: vec2<f32>, uv_dy: vec
     @if(ENHANCED)
     return vec4(apply_distance_fog(shaded, in.world_position), colour.a);
     @if(!ENHANCED)
+    let world = fragment_world_position(in);
+    @if(!ENHANCED)
     let tint_gamma = ordinary_cube_tint_gamma(in);
+    @if(!ENHANCED && NATIVE_VERTEX_TERRAIN_LIGHT)
+    let lightmap = in.terrain_light;
+    @if(!ENHANCED && !NATIVE_VERTEX_TERRAIN_LIGHT)
+    let lightmap = point_lit_terrain_light_colour(in.native_light_levels, world);
     @if(!ENHANCED)
-    let masks = cube_masks(in, uv_dx, uv_dy);
+    let fog_amount = distance_fog_amount(world);
+    // A face with no Cinnabar masks takes the plain product: the emissive mixes collapse to
+    // their inputs, so forming them would add two mixes and an add to every ordinary fragment.
     @if(!ENHANCED)
-    let native_colour = native_masked_cube_colour(
+    if (in.masks.x == 0u && in.masks.y == 0u) {
+        return native_cube_colour(
+            sampled,
+            in.material_flags,
+            tint_gamma,
+            in.native_ao_face,
+            lightmap,
+            atmosphere.fog_gamma.rgb,
+            fog_amount,
+        );
+    }
+    @if(!ENHANCED)
+    return native_masked_cube_colour(
         sampled,
         in.material_flags,
         tint_gamma,
         in.native_ao_face,
-        point_lit_terrain_light_colour(in.native_light_levels, in.world_position),
+        lightmap,
         atmosphere.fog_gamma.rgb,
-        distance_fog_amount(in.world_position),
-        masks,
+        fog_amount,
+        cube_masks(in, uv, uv_dx, uv_dy),
     );
-    @if(!ENHANCED)
-    return native_colour;
 }
 
 // Alpha-tested terrain depth; opaque texels cast independently of baked light.

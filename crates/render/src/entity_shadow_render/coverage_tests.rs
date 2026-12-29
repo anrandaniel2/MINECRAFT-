@@ -1,16 +1,17 @@
 use super::*;
 use crate::scene_sampling::tests::{fixture, pixel, texture};
 
-/// Uses production blend/stencil states to verify overlap and uncovered samples on a real GPU.
+/// Uses the production blend and depth states to verify overlap on a real GPU.
 #[test]
-fn overlapping_shadows_multiply_each_covered_sample_once() {
+fn overlapping_discs_multiply_every_covered_sample() {
     let Some((device, queue, adapter)) = fixture() else {
         return;
     };
     let format = TextureFormat::Rgba8Unorm;
     let gpu = EntityShadowGpu::new(&device);
     for samples in [1, 2, 4, 8] {
-        if [format, TextureFormat::Stencil8].into_iter().any(|format| {
+        let depth_format = bevy::core_pipeline::core_3d::CORE_3D_DEPTH_FORMAT;
+        if [format, depth_format].into_iter().any(|format| {
             !adapter
                 .get_texture_format_features(format)
                 .flags
@@ -38,18 +39,15 @@ fn overlapping_shadows_multiply_each_covered_sample_once() {
             TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
         );
         let resolved_view = resolved.create_view(&default());
-        let stencil = texture(
+        // Reverse depth clears to zero, so a fragment at zero passes `GreaterEqual`.
+        let depth = texture(
             &device,
-            TextureFormat::Stencil8,
+            depth_format,
             samples,
             TextureUsages::RENDER_ATTACHMENT,
         );
-        let stencil_view = stencil.create_view(&default());
-        let descriptor = pipeline_descriptor(
-            gpu.layouts[usize::from(samples > 1)].clone(),
-            format,
-            samples,
-        );
+        let depth_view = depth.create_view(&default());
+        let descriptor = pipeline_descriptor(gpu.layout.clone(), format, samples);
         let source = format!(
             "
 @vertex fn vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {{
@@ -100,25 +98,24 @@ fn overlapping_shadows_multiply_each_covered_sample_once() {
                     view: &scene_view,
                     depth_slice: None,
                     resolve_target: (samples > 1).then_some(&*resolved_view),
-                    ops: Operations {
-                        load: LoadOp::Clear(wgpu::Color::WHITE),
-                        store: StoreOp::Store,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),
+                        store: wgpu::StoreOp::Store,
                     },
                 })],
-                depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
-                    view: &stencil_view,
-                    depth_ops: None,
-                    stencil_ops: Some(Operations {
-                        load: LoadOp::Clear(0),
-                        store: StoreOp::Discard,
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(0.0),
+                        store: wgpu::StoreOp::Discard,
                     }),
+                    stencil_ops: None,
                 }),
                 timestamp_writes: None,
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
             pass.set_pipeline(&pipeline);
-            pass.set_stencil_reference(1);
             pass.draw(0..3, 0..2);
         }
         let actual = pixel(
@@ -127,10 +124,12 @@ fn overlapping_shadows_multiply_each_covered_sample_once() {
             vec![encoder.finish()],
             if samples > 1 { &resolved } else { &scene },
         );
+        // Each disc multiplies the samples it covers, so an overlap darkens twice: the second
+        // disc leaves one sample alone, which is what vanilla's quads do.
         let expected = if samples == 1 {
-            128
+            (0.25 * 255.0).round() as u8
         } else {
-            ((0.5 * (samples - 1) as f32 + 1.0) / samples as f32 * 255.0).round() as u8
+            ((0.25 * (samples - 1) as f32 + 0.5) / samples as f32 * 255.0).round() as u8
         };
         for channel in &actual[..3] {
             assert!(

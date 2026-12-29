@@ -66,10 +66,8 @@ pub use chunk_metrics::{
 };
 pub use dropped_item::{DroppedItemBlock, DroppedItemCube, DroppedItemSprite, OPAQUE_WHITE};
 pub use entity_shadow::{
-    EntityShadow, EntityShadowFrame, EntityShadowParams, MAX_ENTITY_SHADOWS,
-    SHADOW_VOLUME_BOTTOM_RADIUS, SHADOW_VOLUME_BOTTOM_Y, SHADOW_VOLUME_SIDES,
-    SHADOW_VOLUME_TOP_RADIUS, SHADOW_VOLUME_TOP_Y, SHADOW_VOLUME_VERTICES, entity_shadow_colour,
-    shadow_screen_rect, shadow_volume_mesh, unit_volume_contains,
+    EntityShadow, EntityShadowFrame, EntityShadowParams, MAX_ENTITY_SHADOWS, SHADOW_LIFT,
+    SHADOW_QUAD_VERTICES, entity_shadow_colour, shadow_quad_mesh, shadow_screen_rect,
 };
 pub use frame_latency::{FrameLatencyPolicy, FrameWorkSample};
 pub use frame_pacing::{

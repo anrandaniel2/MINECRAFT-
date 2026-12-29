@@ -110,26 +110,50 @@ struct LightmapUniform {
 struct PointLightUniform {
     enabled: vec4<f32>,
     color: vec4<f32>,
+    /// `tint_to_gamma(color)`, evaluated once per frame by the host: the tint is constant for
+    /// every fragment of a frame, so three `pow` per lit pixel would buy nothing.
+    color_gamma: vec4<f32>,
     sources: array<vec4<f32>, 8>,
-    strengths: array<vec4<f32>, 2>,
+    /// `intensity * 15`, zero for an inactive source. Falloff never exceeds one, so this alone
+    /// decides whether a source can still raise the block level.
+    ceilings: array<vec4<f32>, 2>,
+    /// `radius * radius`, so the range test needs no multiply and no `source.w` read.
+    radii: array<vec4<f32>, 2>,
 }
 @group(1) @binding(2) var<uniform> world_point_light: PointLightUniform;
+// The byte-truncated lightmap as a clamp-to-edge, linearly filtered 16x16 image. Sampling it at
+// `levels / 15` lands on the same texel grid and the same blend weights the table's own bilinear
+// formed by hand, and the hardware interpolator does the four fetches and six mixes for free.
+@group(1) @binding(3) var native_light_texture: texture_2d<f32>;
+@group(1) @binding(4) var native_light_sampler: sampler;
 
 // Returns the brightest smooth block-light level contributed by any source.
+// `CINNABAR_TERRAIN_ABLATE=point_light` compiles the terrain fragment without the source loop.
 fn point_light_block_level(position: vec3<f32>) -> f32 {
+    @if(ABLATE_POINT_LIGHT)
+    return 0.0;
+    @if(!ABLATE_POINT_LIGHT)
+    return full_point_light_block_level(position);
+}
+
+@if(!ABLATE_POINT_LIGHT)
+fn full_point_light_block_level(position: vec3<f32>) -> f32 {
     if (world_point_light.enabled.x < 0.5) { return 0.0; }
+    // Only live sources are packed into the uniform, so the loop costs one iteration per light
+    // that can reach this fragment instead of one per slot. `enabled.y` is that count.
+    let count = u32(world_point_light.enabled.y);
     var result = 0.0;
-    for (var source_index = 0u; source_index < 8u; source_index += 1u) {
+    for (var source_index = 0u; source_index < count; source_index += 1u) {
+        // Falloff never exceeds one, so a source whose ceiling cannot beat the running maximum
+        // changes nothing: this compare replaces its square root and falloff evaluation.
+        let ceiling = world_point_light.ceilings[source_index / 4u][source_index % 4u];
+        if (ceiling <= result) { continue; }
         let source = world_point_light.sources[source_index];
-        let radius = source.w;
-        let intensity = world_point_light.strengths[source_index / 4u][source_index % 4u];
-        if (radius <= 0.0 || intensity <= 0.0) { continue; }
         let to_light = source.xyz - position;
         let distance_squared = dot(to_light, to_light);
-        if (distance_squared >= radius * radius) { continue; }
+        if (distance_squared >= world_point_light.radii[source_index / 4u][source_index % 4u]) { continue; }
         let distance_to_light = sqrt(max(distance_squared, 0.0));
-        let falloff = clamp(1.0 - distance_to_light / radius, 0.0, 1.0);
-        result = max(result, intensity * falloff * 15.0);
+        result = max(result, ceiling * clamp(1.0 - distance_to_light / source.w, 0.0, 1.0));
     }
     return result;
 }
@@ -139,9 +163,13 @@ fn light_colour(sample: u32) -> vec3<f32> {
     return world_lightmap.raw[sample & 255u].rgb;
 }
 
-// Native consumers read the byte-truncated table prepared once at upload.
+// Native consumers read the byte-truncated table prepared once at upload. `+ 0.5` puts the
+// coordinate on a texel centre, so a filtered sample returns that entry unblended.
 fn native_light_texel(sample: u32) -> vec3<f32> {
-    return world_lightmap.native[sample & 255u].rgb;
+    let block = f32(sample & 15u);
+    let sky = f32((sample >> 4u) & 15u);
+    let centre = vec2((block + 0.5) / 16.0, (sky + 0.5) / 16.0);
+    return textureSampleLevel(native_light_texture, native_light_sampler, centre, 0.0).rgb;
 }
 
 // Current terrain emitters pack two four-bit levels. Installed near-version
@@ -154,23 +182,36 @@ fn terrain_light_levels(sample: u32) -> vec2<f32> {
     return vec2(f32(sample & 15u), f32((sample >> 4u) & 15u));
 }
 
+// `CINNABAR_TERRAIN_ABLATE=lightmap` compiles the terrain fragment without the lightmap response
+// so a device capture can attribute its cost; see `chunk/pipeline/ablation.rs`.
 fn terrain_light_colour(levels: vec2<f32>) -> vec3<f32> {
-    let last = TERRAIN_LIGHTMAP_SIDE - 1u;
-    let coordinate = clamp(levels * (f32(TERRAIN_LIGHTMAP_SIDE) / f32(last)) - vec2(0.5), vec2(0.0), vec2(f32(last)));
-    let lower = vec2<u32>(floor(coordinate));
-    let upper = min(lower + vec2(1u), vec2(last));
-    let fraction = coordinate - vec2<f32>(lower);
-    return mix(
-        mix(native_light_texel(lower.x | (lower.y << 4u)), native_light_texel(upper.x | (lower.y << 4u)), fraction.x),
-        mix(native_light_texel(lower.x | (upper.y << 4u)), native_light_texel(upper.x | (upper.y << 4u)), fraction.x),
-        fraction.y,
-    );
+    @if(ABLATE_LIGHTMAP)
+    return vec3(1.0);
+    @if(!ABLATE_LIGHTMAP)
+    return full_terrain_light_colour(levels);
+}
+
+@if(!ABLATE_LIGHTMAP)
+fn full_terrain_light_colour(levels: vec2<f32>) -> vec3<f32> {
+    // One filtered fetch replaces four table reads and six mixes: sixteen texels span levels
+    // 0..15, so `levels / 15` with clamp-to-edge addressing is the same coordinate the hand
+    // bilinear clamped, and the filter weights are the same ones it mixed.
+    return textureSampleLevel(native_light_texture, native_light_sampler, levels / f32(TERRAIN_LIGHTMAP_SIDE - 1u), 0.0).rgb;
+}
+
+// A point light that beats the baked block level needs two responses from the same image, and
+// they differ only along block light, so the second coordinate reuses the first one's sky axis.
+@if(!ABLATE_LIGHTMAP)
+fn terrain_light_colour_pair(levels: vec2<f32>, block_level: f32) -> vec3<f32> {
+    let scale = f32(TERRAIN_LIGHTMAP_SIDE - 1u);
+    let base = textureSampleLevel(native_light_texture, native_light_sampler, levels / scale, 0.0).rgb;
+    let dynamic = textureSampleLevel(native_light_texture, native_light_sampler, vec2(block_level, levels.y) / scale, 0.0).rgb;
+    return point_light_tinted_extra(base, dynamic);
 }
 
 fn point_light_tinted_extra(base: vec3<f32>, dynamic: vec3<f32>) -> vec3<f32> {
     let extra = max(dynamic - base, vec3(0.0));
-    let tint_gamma = tint_to_gamma(vec4(world_point_light.color.rgb, 1.0)).rgb;
-    return clamp(base + extra * tint_gamma, vec3(0.0), vec3(1.0));
+    return clamp(base + extra * world_point_light.color_gamma.rgb, vec3(0.0), vec3(1.0));
 }
 
 // Adds dynamic block light through the vanilla lightmap response. Existing sky
@@ -178,9 +219,10 @@ fn point_light_tinted_extra(base: vec3<f32>, dynamic: vec3<f32>) -> vec3<f32> {
 fn point_lit_terrain_light_colour(levels: vec2<f32>, position: vec3<f32>) -> vec3<f32> {
     let block_level = max(levels.x, point_light_block_level(position));
     if (block_level <= levels.x) { return terrain_light_colour(levels); }
-    let base = terrain_light_colour(levels);
-    let dynamic = terrain_light_colour(vec2(block_level, levels.y));
-    return point_light_tinted_extra(base, dynamic);
+    @if(ABLATE_LIGHTMAP)
+    return point_light_tinted_extra(terrain_light_colour(levels), terrain_light_colour(vec2(block_level, levels.y)));
+    @if(!ABLATE_LIGHTMAP)
+    return terrain_light_colour_pair(levels, block_level);
 }
 
 // The first-person hand uses the raw table; interpolate only its new block-light range.
@@ -296,18 +338,21 @@ struct WorldAtmosphere {
 }
 @group(1) @binding(1) var<uniform> world_atmosphere: WorldAtmosphere;
 
-// Uses the same distance fade as the terrain passes after lighting and overlays.
+// Distance fog is removed: the amount is a constant zero, so actors, dropped items, block
+// entities, far terrain and terrain markers all keep their lit colour at every distance and the
+// blends below collapse. The shared uniform stays bound because the sky and the shader pack read
+// the same fog fields.
 fn world_fog_amount(position: vec3<f32>, camera: vec3<f32>) -> f32 {
-    let start = world_atmosphere.fog_color_start.w;
-    let end = world_atmosphere.fog_end_time.x;
-    return clamp((distance(position, camera) - start) / max(end - start, 0.0001), 0.0, 1.0);
+    return 0.0;
 }
 
 fn world_distance_fog(colour: vec3<f32>, position: vec3<f32>, camera: vec3<f32>) -> vec3<f32> {
     return mix(colour, world_atmosphere.fog_color_start.rgb, world_fog_amount(position, camera));
 }
 
+// The fog blend below is the identity, so an actor fragment no longer pays the fog gamma encode
+// either; the mix stays because it keeps the shared atmosphere uniform in this program's
+// interface, which `review_render_world_actor_fragments_read_shared_fog` pins down.
 fn actor_distance_fog(colour_gamma: vec3<f32>, position: vec3<f32>, camera: vec3<f32>) -> vec3<f32> {
-    let fog_gamma = tint_to_gamma(vec4(world_atmosphere.fog_color_start.rgb, 1.0)).rgb;
-    return mix(colour_gamma, fog_gamma, world_fog_amount(position, camera));
+    return mix(colour_gamma, world_atmosphere.fog_color_start.rgb, 0.0);
 }

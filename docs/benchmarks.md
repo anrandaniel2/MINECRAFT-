@@ -107,3 +107,23 @@ Intervals belong to their starting frame, including a stall ending after the rou
 Every attempt retains an outcome receipt; failed attempts must not be replaced by
 successful retries. Logs and raw stage traces remain local and can contain private
 session details. Reports are never uploaded automatically.
+
+# Terrain shader feature attribution
+
+`plan.md` records that solid terrain is the measured cost on a phone and that which shader
+feature dominates it is unverified, because the opaque pass cannot time individual draws inside
+it. `CINNABAR_TERRAIN_ABLATE` compiles the terrain program with one feature removed at a time, so
+each feature's share is the difference between two runs of the same pose and the same pass
+profiler.
+
+```sh
+CINNABAR_GPU_CATEGORIES=1 CINNABAR_TERRAIN_ABLATE=lightmap <client>
+```
+
+Features are `lightmap`, `texture`, `tint`, `fog` and `point_light`, comma separated. Each run
+settles and captures with the profiler alone, then again with one feature ablated. Unset, no
+definition is added and every pipeline is the shipping one.
+
+Ablated frames are diagnostics: their images do not match the shipping renderer, so they are not
+visual-regression references, and an ablation result is not a performance claim until the
+remaining feature set is restored.

@@ -300,23 +300,28 @@ pub(in crate::chunk) fn queue_chunks(
 
         if gpu_cull_view == Some(view_entity) {
             let raster = gpu_culling.raster_enabled();
+            // Stream zero's colour comes from these cube runs, with or without the depth pass:
+            // one page group per run means one texture fetch per solid fragment.
+            lists.drawable(admit);
+            let sorted = refresh_indirect_batches(
+                lists,
+                &mut indirect_batch_sets,
+                view_entity,
+                view,
+                enhanced.is_some(),
+            );
             if raster {
-                lists.drawable(admit);
-                let sorted = refresh_indirect_batches(
-                    lists,
-                    &mut indirect_batch_sets,
-                    view_entity,
-                    view,
-                    enhanced.is_some(),
-                );
                 gpu_culling.set_raster_orders(lists.cull_orders(), &allocations);
-                retained.stats.cube_sorts += u64::from(sorted);
             }
+            retained.stats.cube_sorts += u64::from(sorted);
             // Retain CPU commands and their buffer offsets without queueing their draws.
             indirect_views.push(view_entity);
             // Depth ignores tint. Even the fallback binding can use the cheaper cached shader.
+            //
+            // The compressed stream draws its args from one shared binding, so both the depth
+            // program here and the streams that draw colour directly carry the shared layout.
             let early_solid = if raster && pipeline.tint_cache && !key.tint_cache {
-                let Ok(id) = pipeline.solid_variants.specialize(
+                let Ok(id) = pipeline.variants.specialize(
                     &pipeline_cache,
                     ChunkPipelineKey {
                         tint_cache: true,
@@ -327,10 +332,16 @@ pub(in crate::chunk) fn queue_chunks(
                 };
                 id
             } else {
-                solid_pipeline_id
+                pipeline_id
             };
+            // With a depth pass in front, stream zero's colour can come from the retained page
+            // runs instead of the compressed args: a run binds the one page it draws, so each
+            // solid fragment samples once rather than branching across every page. The depth the
+            // early pass wrote still rejects the runs the cull left out. Without that pass the
+            // stream draws colour directly through the shared binding, so it keeps the shared
+            // program.
             let pipelines = [
-                solid_pipeline_id,
+                if raster { solid_pipeline_id } else { pipeline_id },
                 pipeline_id,
                 model_pipeline_id,
                 depth_liquid_pipeline_id,
@@ -338,7 +349,9 @@ pub(in crate::chunk) fn queue_chunks(
             let early = gpu_cull::draw_function_ids(&draw_functions, false);
             for (stream, (draw_function, pipeline)) in early.into_iter().zip(pipelines).enumerate()
             {
-                if raster && stream != 0 {
+                // The depth pass draws only stream zero, and the compressed stream draws colour
+                // only when nothing else draws it: without that pass, the page runs below do.
+                if (raster && stream != 0) || (!raster && stream == 0) {
                     continue;
                 }
                 let pipeline = if raster {
@@ -362,11 +375,33 @@ pub(in crate::chunk) fn queue_chunks(
                     BinnedRenderPhaseType::NonMesh,
                 );
             }
+            if !raster {
+                // No depth pass in front, so stream zero's page runs queue here in its place.
+                phase.add(
+                    Opaque3dBatchSetKey {
+                        draw_function: solid_indirect_draw,
+                        pipeline: solid_pipeline_id,
+                        material_bind_group_index: None,
+                        lightmap_slab: None,
+                        slabs: default(),
+                    },
+                    Opaque3dBinKey {
+                        asset_id: AssetId::<Mesh>::default().untyped(),
+                    },
+                    (view_entity, *view_main_entity),
+                    InputUniformIndex::default(),
+                    BinnedRenderPhaseType::NonMesh,
+                );
+            }
+            // Stream zero never runs a compressed late draw: with the depth pass it draws the
+            // page runs in the late pass, and without it the page runs already drew this frame.
+            let mut late_draws = gpu_cull::draw_function_ids(&draw_functions, true).map(Some);
+            late_draws[0] = raster.then_some(solid_indirect_draw);
             gpu_culling.set_view(gpu_cull::GpuCullView {
                 entity: view_entity,
                 main: *view_main_entity,
                 pipelines,
-                late_draws: gpu_cull::draw_function_ids(&draw_functions, true),
+                late_draws,
             });
             continue;
         }

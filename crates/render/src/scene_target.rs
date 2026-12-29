@@ -10,6 +10,16 @@ pub(crate) mod resolve_lut;
 #[path = "scene_target/tests.rs"]
 mod tests;
 
+/// Whether a view's ordinary opaque pass may write gamma-encoded values through the raw scene
+/// view, skipping the shader transfer and the sRGB target encode. Vanilla terrain shading already
+/// operates in gamma space, so encoding only to decode again costs a transfer function per pixel.
+///
+/// It lives beside the main-pass nodes because they are the shared consumer: a test target that
+/// compiles `scene_target` on its own has no `chunk` module to reach through.
+pub(crate) fn opaque_gamma(hdr: bool, enhanced: bool) -> bool {
+    !(hdr || render_model::enhanced_rendering_enabled() && enhanced)
+}
+
 use crate::gpu_allocation::FailedRequests;
 use bevy::{
     camera::CameraMainTextureUsages,

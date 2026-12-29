@@ -40,6 +40,7 @@ fn capture_legacy(
                     0 => solid_indirect_commands(allocation, camera)
                         .into_iter()
                         .flatten()
+                        .map(|(_page, command)| command)
                         .collect::<Vec<_>>(),
                     1 => cutout_indirect_command(allocation).into_iter().collect(),
                     2 => model_direct_draw_command(allocation).into_iter().collect(),
@@ -218,7 +219,7 @@ fn check_solid_pass_order(
                 solid_indirect_commands(allocation, view.camera)
                     .into_iter()
                     .flatten()
-                    .flat_map(|command| {
+                    .flat_map(|(_page, command)| {
                         (command.first_instance..command.first_instance + command.instance_count)
                             .map(move |quad| (allocation.metadata_index, quad))
                     })
@@ -300,6 +301,7 @@ fn descriptors_preserve_every_validated_stream_and_facing_class() {
         let expected = [
             solid_indirect_commands(&allocation, camera)
                 .unwrap()
+                .map(|(_page, command)| command)
                 .collect::<Vec<_>>(),
             cutout_indirect_command(&allocation).into_iter().collect(),
             model_direct_draw_command(&allocation).into_iter().collect(),
@@ -325,16 +327,20 @@ fn descriptors_preserve_every_validated_stream_and_facing_class() {
                 },
                 &mut visible,
             );
-            let actual = visible
+            let mut actual = visible
                 .iter()
                 .flat_map(|unit| unit.stream_start..unit.stream_start + unit.quad_count)
                 .collect::<Vec<_>>();
-            let expected = commands
+            let mut expected = commands
                 .iter()
                 .flat_map(|command| {
                     command.first_instance..command.first_instance + command.instance_count
                 })
                 .collect::<Vec<_>>();
+            // Solid commands are grouped by texture page inside each face, so the two lists hold
+            // the same quads in a different order within a face.
+            actual.sort_unstable();
+            expected.sort_unstable();
             assert_eq!(actual, expected, "stream {stream}, camera {camera:?}");
         }
     }

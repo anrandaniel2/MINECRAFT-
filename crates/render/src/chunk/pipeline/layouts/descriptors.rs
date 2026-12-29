@@ -63,6 +63,15 @@ pub(in crate::chunk) fn build(compact: bool, tint_cache: bool) -> [RenderPipelin
             .shader_defs
             .push("PACKED_TERRAIN".into());
     }
+    // Ordinary terrain resolves its own lighting in the vertex stage; see the varying block in
+    // `chunk.wesl`. Both stages carry the definition so a variant never mixes the two shapes.
+    descriptor.vertex.shader_defs.push("NATIVE_VERTEX_TERRAIN_LIGHT".into());
+    descriptor
+        .fragment
+        .as_mut()
+        .expect("opaque terrain fragment")
+        .shader_defs
+        .push("NATIVE_VERTEX_TERRAIN_LIGHT".into());
     let mut model_descriptor = descriptor.clone();
     model_descriptor.label = Some("packed model pipeline".into());
     model_descriptor.vertex.shader = MODEL_SHADER_HANDLE;

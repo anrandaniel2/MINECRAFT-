@@ -86,7 +86,7 @@ pub(crate) struct FarTerrainGpu {
     publication_revision: u64,
     pub(super) draws: Vec<FarDraw>,
     layout: BindGroupLayoutDescriptor,
-    pipelines: Vec<((TextureFormat, u32), CachedRenderPipelineId)>,
+    pipelines: Vec<((TextureFormat, u32, bool), CachedRenderPipelineId)>,
 }
 
 impl FarTerrainGpu {
@@ -162,19 +162,24 @@ impl FarTerrainGpu {
         }
     }
 
-    /// Reuses pipelines until the attachment format or sample count changes.
+    /// Reuses pipelines until the attachment format, sample count or colour space changes.
     fn pipeline(
         &mut self,
         cache: &PipelineCache,
         format: TextureFormat,
         samples: u32,
+        gamma: bool,
     ) -> CachedRenderPipelineId {
-        let key = (format, samples);
+        let key = (format, samples, gamma);
         if let Some((_, id)) = self.pipelines.iter().find(|(known, _)| *known == key) {
             return *id;
         }
-        let id =
-            cache.queue_render_pipeline(pipeline_descriptor(self.layout.clone(), format, samples));
+        let id = cache.queue_render_pipeline(pipeline_descriptor(
+            self.layout.clone(),
+            format,
+            samples,
+            gamma,
+        ));
         self.pipelines.push((key, id));
         id
     }
@@ -635,12 +640,15 @@ impl crate::pipeline_warmup::PrewarmPipelines for FarTerrainGpu {
         view: crate::pipeline_warmup::WarmView,
         ids: &mut crate::pipeline_warmup::WarmupIds,
     ) -> Result<(), bevy::prelude::BevyError> {
+        let gamma = crate::scene_target::opaque_gamma(view.hdr, view.enhanced);
         let format = if view.hdr {
             render_scene::SCENE_HDR_FORMAT
+        } else if gamma {
+            render_scene::SCENE_COLOR_FORMAT.remove_srgb_suffix()
         } else {
             render_scene::SCENE_COLOR_FORMAT
         };
-        ids.push(self.pipeline(cache, format, view.msaa.samples()));
+        ids.push(self.pipeline(cache, format, view.msaa.samples(), gamma));
         Ok(())
     }
 }
@@ -724,8 +732,9 @@ fn pipeline_descriptor(
     layout: BindGroupLayoutDescriptor,
     format: TextureFormat,
     samples: u32,
+    gamma: bool,
 ) -> RenderPipelineDescriptor {
-    RenderPipelineDescriptor {
+    let mut descriptor = RenderPipelineDescriptor {
         label: Some("far terrain pipeline".into()),
         layout: vec![layout, crate::lighting::layout()],
         vertex: VertexState {
@@ -759,7 +768,12 @@ fn pipeline_descriptor(
             ..Default::default()
         },
         ..Default::default()
+    };
+    // The fragment returns gamma values, so the target is the raw view of the scene texture.
+    if gamma && let Some(fragment) = descriptor.fragment.as_mut() {
+        fragment.shader_defs.push("NATIVE_GAMMA_BLEND".into());
     }
+    descriptor
 }
 
 /// Uploads changed tiles and the near mask; an unchanged scene does nothing.
@@ -844,7 +858,9 @@ type FarViews<'w, 's> = Query<
         Entity,
         &'static ExtractedView,
         &'static Msaa,
+        &'static bevy::render::camera::ExtractedCamera,
         &'static crate::scene_target::SceneTarget,
+        Option<&'static render_scene::EnhancedRendering>,
         Option<&'static mut FarTerrainView>,
     ),
     With<Camera3d>,
@@ -884,8 +900,16 @@ pub(super) fn prepare_far_terrain_views(
         colours: gpu.colours_view.id(),
         mask: gpu.mask.id(),
     };
-    for (entity, view, msaa, scene, state) in &mut views {
-        let pipeline = gpu.pipeline(&cache, scene.format(), msaa.samples());
+    for (entity, view, msaa, camera, scene, enhanced, state) in &mut views {
+        // A gamma view writes encoded tiles through the raw view of the scene texture, so every
+        // world pass over that target names the same attachment.
+        let gamma = crate::scene_target::opaque_gamma(camera.hdr, enhanced.is_some());
+        let format = if gamma {
+            scene.format().remove_srgb_suffix()
+        } else {
+            scene.format()
+        };
+        let pipeline = gpu.pipeline(&cache, format, msaa.samples(), gamma);
         let mut state = match state {
             Some(state) => state,
             None => {

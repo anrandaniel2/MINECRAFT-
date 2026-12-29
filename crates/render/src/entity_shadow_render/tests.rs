@@ -115,17 +115,13 @@ fn shadow_systems_idle_once_the_last_casters_are_cleared() {
     assert!(!has_work(&mut world));
 }
 
-/// Every supported count uses per-sample depth and an overlap stencil, with no colour input.
+/// Every supported count multiplies the ground and keeps alpha, against the scene depth.
 #[test]
-fn pipeline_multiplies_colour_once_per_sample_and_keeps_alpha() {
+fn pipeline_multiplies_the_ground_through_scene_depth() {
     let gpu = EntityShadowGpu::new(&noop_world().resource::<RenderDevice>().clone());
     for format in [TextureFormat::Rgba8Unorm, render_scene::SCENE_HDR_FORMAT] {
         for samples in [1, 2, 4, 8] {
-            let descriptor = pipeline_descriptor(
-                gpu.layouts[usize::from(samples > 1)].clone(),
-                format,
-                samples,
-            );
+            let descriptor = pipeline_descriptor(gpu.layout.clone(), format, samples);
             let target = descriptor.fragment.as_ref().unwrap().targets[0]
                 .as_ref()
                 .unwrap();
@@ -134,11 +130,14 @@ fn pipeline_multiplies_colour_once_per_sample_and_keeps_alpha() {
             assert_eq!(blend.color.dst_factor, BlendFactor::Src);
             assert_eq!(target.write_mask, ColorWrites::COLOR);
             assert_eq!(descriptor.multisample.count, samples);
-            assert_eq!(descriptor.primitive.cull_mode, Some(Face::Front));
-            let stencil = descriptor.depth_stencil.unwrap();
-            assert_eq!(stencil.format, TextureFormat::Stencil8);
-            assert_eq!(stencil.stencil.back.compare, CompareFunction::NotEqual);
-            assert_eq!(stencil.stencil.back.pass_op, StencilOperation::Replace);
+            assert_eq!(descriptor.primitive.cull_mode, None);
+            let depth = descriptor.depth_stencil.unwrap();
+            assert_eq!(
+                depth.format,
+                bevy::core_pipeline::core_3d::CORE_3D_DEPTH_FORMAT
+            );
+            assert_eq!(depth.depth_compare, Some(CompareFunction::GreaterEqual));
+            assert_eq!(depth.depth_write_enabled, Some(false));
         }
     }
 }
@@ -148,8 +147,7 @@ mod coverage;
 
 #[test]
 fn shader_parameter_block_matches_the_rust_layout() {
-    let source =
-        crate::shader_source::standalone(include_str!("../entity_shadow.wesl"), &["MULTISAMPLED"]);
+    let source = crate::shader_source::standalone(include_str!("../entity_shadow.wesl"), &[]);
     let module = naga::front::wgsl::parse_str(&source).expect("entity shadow shader parses");
     let mut layouter = naga::proc::Layouter::default();
     layouter.update(module.to_ctx()).unwrap();
@@ -166,18 +164,19 @@ fn shader_parameter_block_matches_the_rust_layout() {
 }
 
 #[test]
-fn shadow_depth_variants_validate_without_resolving_scene_colour() {
-    for definitions in [&[][..], &["MULTISAMPLED"][..]] {
-        let source =
-            crate::shader_source::standalone(include_str!("../entity_shadow.wesl"), definitions);
-        let module = naga::front::wgsl::parse_str(&source).unwrap();
-        naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::all(),
-        )
-        .validate(&module)
-        .unwrap();
-    }
+fn shadow_shader_validates_without_reading_scene_depth() {
+    let source = crate::shader_source::standalone(include_str!("../entity_shadow.wesl"), &[]);
+    let module = naga::front::wgsl::parse_str(&source).unwrap();
+    naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::all(),
+    )
+    .validate(&module)
+    .unwrap();
+    assert!(
+        !source.contains("scene_depth"),
+        "the disc is depth tested, not depth sampled"
+    );
 }
 
 #[test]

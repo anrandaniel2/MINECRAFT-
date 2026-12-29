@@ -190,13 +190,18 @@ pub(crate) fn install(app: &mut App) {
 #[derive(Resource)]
 struct GraphInstalled;
 
+/// Whether retained grids still draw into their own pass, so the tail must leave them alone.
+pub(crate) fn node_installed(world: &World) -> bool {
+    world.contains_resource::<GraphInstalled>()
+}
+
 /// Installs native retained draws once after Core3d is ready.
 pub(crate) fn install_graph(world: &mut World) {
     if world.contains_resource::<GraphInstalled>() {
         return;
     }
     let installed = world
-        .try_schedule_scope(bevy::core_pipeline::Core3d, |_, schedule| {
+        .try_schedule_scope(bevy::core_pipeline::Core3d, |world, schedule| {
             schedule.configure_sets((
                 BlockPass::Opaque
                     .in_set(bevy::core_pipeline::Core3dSystems::MainPass)
@@ -208,10 +213,12 @@ pub(crate) fn install_graph(world: &mut World) {
                     .before(crate::mod_render::retained::clips::ClipPass)
                     .before(crate::scene_target::ScenePass::Finish),
             ));
-            schedule.add_systems((
-                drawing::world_draw::<false>.in_set(BlockPass::Opaque),
-                drawing::world_draw::<true>.in_set(BlockPass::Overlay),
-            ));
+            // The world tail draws unclipped grids inside its shared pass; clipped overlays
+            // stay here because they run after transparency and before the resolve.
+            schedule.add_systems(drawing::world_draw::<true>.in_set(BlockPass::Overlay));
+            if !crate::scene_tail::installed(world) {
+                schedule.add_systems(drawing::world_draw::<false>.in_set(BlockPass::Opaque));
+            }
         })
         .is_ok();
     if installed {

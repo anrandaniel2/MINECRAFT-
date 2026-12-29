@@ -619,10 +619,7 @@ fn queue_solid(
                     mode,
                     msaa: *msaa,
                     hdr: extracted_camera.hdr,
-                    gamma: crate::chunk::transparent::gamma_pass::opaque_gamma(
-                        extracted_camera.hdr,
-                        false,
-                    ),
+                    gamma: crate::scene_target::opaque_gamma(extracted_camera.hdr, false),
                 },
             ) else {
                 continue;
@@ -789,10 +786,7 @@ fn queue_blended(
                 mode,
                 msaa: *msaa,
                 hdr: extracted_camera.hdr,
-                gamma: crate::chunk::transparent::gamma_pass::opaque_gamma(
-                    extracted_camera.hdr,
-                    false,
-                ),
+                gamma: crate::scene_target::opaque_gamma(extracted_camera.hdr, false),
             },
         ) else {
             continue;

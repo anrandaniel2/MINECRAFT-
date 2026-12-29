@@ -782,18 +782,14 @@ sampled: vec4<f32>) -> CutoutSample {
     return model_alpha_footprint(texture_ref, in.uv, dx, dy, sampled, (in.visibility.x & MODEL_UNIT_TILE) == 0u);
 }
 
+// Distance fog is removed (see `chunk.wesl`), so models keep their lit colour at every distance
+// and the amount is a constant zero.
 fn distance_fog_amount(world_position: vec3<f32>) -> f32 {
-    let distance_to_camera = distance(world_position, view.world_position);
-    return clamp(
-        (distance_to_camera - atmosphere.fog_color_start.w)
-            / max(atmosphere.fog_end_time.x - atmosphere.fog_color_start.w, 0.0001),
-        0.0,
-        1.0,
-    );
+    return 0.0;
 }
 
 fn apply_distance_fog(colour: vec3<f32>, world_position: vec3<f32>) -> vec3<f32> {
-    return mix(colour, atmosphere.fog_color_start.rgb, distance_fog_amount(world_position));
+    return colour;
 }
 
 // Current TopSnow tessellator -> ordinary terrain ->
@@ -810,7 +806,7 @@ dy: vec2<f32>) -> vec4<f32> {
     // Alpha-masked tint: alpha weights the tint and the face stays opaque, as on cube faces.
     let overlay = material_uses_overlay_mask(in.material_flags);
     let tint_gamma = select(in.tint_gamma, mix(vec3(1.0), in.tint_gamma, sampled_gamma.a), overlay);
-    // Cinnabar masks: emissive texels skip shade and lightmap; glow adds before fog.
+    // Cinnabar masks: emissive texels skip shade and lightmap; glow adds after lighting.
     let strength = model_mask_strength(in.visibility);
     var glow = vec3(0.0);
     var unlit = 0.0;
@@ -823,7 +819,7 @@ dy: vec2<f32>) -> vec4<f32> {
     }
     let lit_gamma = ((sampled_gamma.rgb * tint_gamma) * mix(in.native_ao_face, 1.0, unlit))
         * mix(point_lit_terrain_light_colour(in.native_light_levels, in.world_position), vec3(1.0), unlit) + glow;
-    return vec4(mix(lit_gamma, atmosphere.fog_gamma.rgb, distance_fog_amount(in.world_position)), select(sampled_gamma.a, 1.0, overlay));
+    return vec4(lit_gamma, select(sampled_gamma.a, 1.0, overlay));
 }
 
 @if(!ENHANCED)
@@ -911,8 +907,8 @@ fn shade_blend(in: VertexOutput, front_facing: bool, dx: vec2<f32>, dy: vec2<f32
         @if(!ENHANCED)
         sampled *= CAULDRON_WATER_COLOUR;
     }
-    // The background is fogged by the same transfer, so preserving source
-    // alpha composes to one fog application instead of double-counting it.
+    // The background takes the same transfer, so preserving source alpha keeps
+    // one blend instead of double-counting it.
     @if(ENHANCED)
     let colour = tinted(sampled, in.material_flags, in.biome_record, in.local_position, in.world_origin);
     @if(ENHANCED)

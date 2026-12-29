@@ -475,10 +475,7 @@ fn queue_weather(
             WeatherPipelineKey {
                 msaa: *msaa,
                 hdr: extracted_camera.hdr,
-                gamma: crate::chunk::transparent::gamma_pass::opaque_gamma(
-                    extracted_camera.hdr,
-                    false,
-                ),
+                gamma: crate::scene_target::opaque_gamma(extracted_camera.hdr, false),
             },
         ) else {
             continue;
@@ -572,7 +569,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for WeatherPipeline {
             WeatherPipelineKey {
                 msaa: view.msaa,
                 hdr: view.hdr,
-                gamma: crate::chunk::transparent::gamma_pass::opaque_gamma(view.hdr, false),
+                gamma: crate::scene_target::opaque_gamma(view.hdr, false),
             },
         )?);
         Ok(())

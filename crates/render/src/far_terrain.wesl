@@ -124,5 +124,10 @@ fn far_fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let colour = textureLoad(colours, cell, i32(in.layer), 0).rgb;
     let lit = colour * in.shade * in.light;
     let fogged = actor_distance_fog(lit, in.offset, vec3(0.0));
+    // Tiles are shaded in gamma space, like the near terrain they continue: a gamma view
+    // stores those values as they are, while an sRGB view needs linear input to encode.
+    @if(NATIVE_GAMMA_BLEND)
+    return vec4(fogged, 1.0);
+    @if(!NATIVE_GAMMA_BLEND)
     return tint_to_linear(vec4(fogged, 1.0));
 }

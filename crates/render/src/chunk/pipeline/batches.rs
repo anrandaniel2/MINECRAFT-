@@ -417,7 +417,7 @@ pub(in crate::chunk) fn prepare_chunk_indirect_batches(
                 &frame_probe,
                 tint_identity,
             );
-            store(&mut batch.cubes, draws, probing);
+            store_solid(&mut batch.cubes, draws, probing);
         }
     }
     for batch in batches.0.values_mut().filter(|batch| batch.stale) {
@@ -488,6 +488,22 @@ fn resident<'a>(
         .filter_map(|&entity| allocations.get(entity).ok().map(|item| (entity, item)))
 }
 
+/// Keeps the solid batch's page split beside its freshly built commands.
+fn store_solid(
+    batch: &mut ChunkIndirectBatch,
+    (commands, page_counts, drawn): (
+        Vec<DrawIndexedIndirectArgs>,
+        [u32; assets::MAX_TEXTURE_PAGES],
+        Vec<(Entity, FrameAllocationIdentity)>,
+    ),
+    probing: bool,
+) {
+    batch.commands = commands;
+    batch.page_counts = page_counts;
+    batch.drawn_allocations = drawn;
+    batch.stale = probing;
+}
+
 /// Keeps freshly built commands; a probe's stay stale so the next frame builds them again.
 fn store(
     batch: &mut ChunkIndirectBatch,
@@ -507,6 +523,15 @@ fn append_indirect_batch(
     all_commands: &mut Vec<DrawIndexedIndirectArgs>,
 ) {
     batch.indirect_offset = all_commands.len() as u64 * INDEXED_INDIRECT_BYTES;
+    // Commands are page-major, so each page's slice starts where the previous one ended.
+    let mut first = 0_u32;
+    for (page, count) in batch.page_counts.iter().copied().enumerate() {
+        batch.page_ranges[page] = (
+            batch.indirect_offset + u64::from(first) * INDEXED_INDIRECT_BYTES,
+            count,
+        );
+        first = first.saturating_add(count);
+    }
     let Ok(command_count) = u32::try_from(batch.commands.len()) else {
         batch.command_count = 0;
         return;

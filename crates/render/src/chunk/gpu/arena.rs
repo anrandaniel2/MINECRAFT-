@@ -125,6 +125,10 @@ pub(in crate::chunk) struct ChunkGpuArena {
     pub(in crate::chunk) transparent_slot_refs: usize,
     pub(in crate::chunk) bind_group: Option<BindGroup>,
     pub(in crate::chunk) transparent_bind_group: Option<BindGroup>,
+    /// One opaque terrain bind group per physical page, binding only that page's block and leaf
+    /// arrays, so a draw can make the page draw state; see
+    /// `crate::material_shader::PAGE_TEXTURE_BINDING`.
+    pub(in crate::chunk) page_bind_groups: [Option<BindGroup>; assets::MAX_TEXTURE_PAGES],
     pub(in crate::chunk) bind_group_buffers: Option<ChunkBindGroupBuffers>,
     pub(in crate::chunk) quad_capacity: usize,
     pub(in crate::chunk) geometry_stream_capacity: usize,

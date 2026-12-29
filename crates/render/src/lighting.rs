@@ -1,4 +1,10 @@
 use crate::queue_writes::ProfiledQueue as _;
+use bevy::render::render_resource::{
+    AddressMode, BindingResource, Extent3d, FilterMode, Sampler, SamplerBindingType,
+    SamplerDescriptor, TexelCopyBufferLayout, TexelCopyTextureInfo, Texture, TextureDataOrder,
+    TextureDescriptor, TextureDimension, TextureFormat, TextureSampleType, TextureUsages,
+    TextureView, TextureViewDescriptor, TextureViewDimension,
+};
 use bevy::prelude::IntoScheduleConfigs;
 use bevy::{
     asset::{load_internal_asset, uuid_handle},
@@ -27,13 +33,34 @@ use render_scene::{WorldFullbright, WorldLighting, WorldPointLight, WorldPointLi
 struct PointLightUniform {
     enabled: [f32; 4],
     color: [f32; 4],
+    /// `tint_to_gamma(color)`; see the shader's `point_light_tinted_extra`.
+    color_gamma: [f32; 4],
     sources: [[f32; 4]; 8],
-    strengths: [[f32; 4]; 2],
+    /// `intensity * 15`. Falloff never exceeds one, so the ceiling alone decides whether a source
+    /// can still raise the block level; zero marks an inactive source.
+    ceilings: [[f32; 4]; 2],
+    /// `radius * radius`, so the range test costs no multiply and no `source.w` read.
+    radii: [[f32; 4]; 2],
+}
+
+/// One channel of the shader's `tint_to_gamma`, evaluated on the host because the point light's
+/// colour is constant for a frame and three `pow` per lit fragment bought nothing.
+fn gamma_channel(linear: f32) -> f32 {
+    if linear > 0.0031308 {
+        1.055 * linear.powf(1.0 / 2.4) - 0.055
+    } else {
+        12.92 * linear
+    }
 }
 
 impl From<WorldPointLight> for PointLightUniform {
     fn from(light: WorldPointLight) -> Self {
-        let sources = [
+        // Live sources are packed to the front so the fragment loop costs one iteration per
+        // light that can reach the fragment rather than one per slot. `max` over the results does
+        // not depend on their order, so packing changes no value.
+        let mut packed = [([0.0f32; 4], 0.0f32, 0.0f32); 8];
+        let mut lit = 0;
+        for source in [
             light.local,
             light.additional[0],
             light.additional[1],
@@ -43,24 +70,42 @@ impl From<WorldPointLight> for PointLightUniform {
             light.additional[5],
             light.additional[6],
         ]
-        .map(|source| source_uniform(source, light.enabled));
+        .map(|source| source_uniform(source, light.enabled))
+        {
+            if source.0[3] <= 0.0 {
+                continue;
+            }
+            packed[lit] = source;
+            lit += 1;
+        }
+        let color = [
+            finite_channel(light.color[0]),
+            finite_channel(light.color[1]),
+            finite_channel(light.color[2]),
+            0.0,
+        ];
         Self {
-            enabled: [if light.enabled { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
-            color: [
-                finite_channel(light.color[0]),
-                finite_channel(light.color[1]),
-                finite_channel(light.color[2]),
+            // `y` carries how many packed sources the fragment loop must visit.
+            enabled: [if light.enabled { 1.0 } else { 0.0 }, lit as f32, 0.0, 0.0],
+            color,
+            color_gamma: [
+                gamma_channel(color[0]),
+                gamma_channel(color[1]),
+                gamma_channel(color[2]),
                 0.0,
             ],
-            sources: std::array::from_fn(|index| sources[index].0),
-            strengths: std::array::from_fn(|group| {
-                std::array::from_fn(|channel| sources[group * 4 + channel].1)
+            sources: std::array::from_fn(|index| packed[index].0),
+            ceilings: std::array::from_fn(|group| {
+                std::array::from_fn(|channel| packed[group * 4 + channel].1)
+            }),
+            radii: std::array::from_fn(|group| {
+                std::array::from_fn(|channel| packed[group * 4 + channel].2)
             }),
         }
     }
 }
 
-fn source_uniform(source: WorldPointLightSource, enabled: bool) -> ([f32; 4], f32) {
+fn source_uniform(source: WorldPointLightSource, enabled: bool) -> ([f32; 4], f32, f32) {
     let radius = finite_nonnegative(source.radius);
     let strength = finite_channel(source.intensity);
     let active = enabled && radius > 0.0 && strength > 0.0;
@@ -71,7 +116,8 @@ fn source_uniform(source: WorldPointLightSource, enabled: bool) -> ([f32; 4], f3
             finite_position(source.position[2]),
             if active { radius } else { 0.0 },
         ],
-        if active { strength } else { 0.0 },
+        if active { strength * 15.0 } else { 0.0 },
+        if active { radius * radius } else { 0.0 },
     )
 }
 
@@ -95,6 +141,82 @@ fn finite_position(value: f32) -> f32 {
     if value.is_finite() { value } else { 0.0 }
 }
 
+/// Side of the byte-truncated lightmap image, in texels. One texel per block and sky level.
+const LIGHTMAP_SIDE: u32 = 16;
+
+/// The byte-truncated lightmap as a filtered image, so the four fetches and six mixes the
+/// shader used to perform per lookup become one hardware-interpolated sample.
+struct LightmapTexture {
+    texture: Texture,
+    view: TextureView,
+    sampler: Sampler,
+}
+
+impl LightmapTexture {
+    fn new(device: &RenderDevice, queue: &RenderQueue, image: &[u8; 1024]) -> Self {
+        let size = Extent3d {
+            width: LIGHTMAP_SIDE,
+            height: LIGHTMAP_SIDE,
+            depth_or_array_layers: 1,
+        };
+        let texture = device.create_texture_with_data(
+            queue,
+            &TextureDescriptor {
+                label: Some("world native lightmap"),
+                size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: TextureFormat::Rgba8Unorm,
+                usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+                view_formats: &[],
+            },
+            TextureDataOrder::LayerMajor,
+            image,
+        );
+        let view = texture.create_view(&TextureViewDescriptor::default());
+        let sampler = device.create_sampler(&SamplerDescriptor {
+            label: Some("native lightmap sampler"),
+            address_mode_u: AddressMode::ClampToEdge,
+            address_mode_v: AddressMode::ClampToEdge,
+            address_mode_w: AddressMode::ClampToEdge,
+            mag_filter: FilterMode::Linear,
+            min_filter: FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            lod_min_clamp: 0.0,
+            lod_max_clamp: 0.0,
+            ..Default::default()
+        });
+        Self {
+            texture,
+            view,
+            sampler,
+        }
+    }
+
+    fn write(&self, queue: &RenderQueue, image: &[u8; 1024]) {
+        queue.profiled_write_texture(
+            TexelCopyTextureInfo {
+                texture: &self.texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            image,
+            TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(LIGHTMAP_SIDE * 4),
+                rows_per_image: Some(LIGHTMAP_SIDE),
+            },
+            Extent3d {
+                width: LIGHTMAP_SIDE,
+                height: LIGHTMAP_SIDE,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+}
+
 #[derive(Resource)]
 pub(crate) struct LightmapGpu {
     buffer: Buffer,
@@ -103,6 +225,7 @@ pub(crate) struct LightmapGpu {
     atmosphere: Buffer,
     point_light: Buffer,
     point_light_input: PointLightUniform,
+    lightmap: LightmapTexture,
 }
 
 /// Describes group one shared by every ordinary lit world pipeline.
@@ -134,7 +257,9 @@ pub(crate) fn layout() -> BindGroupLayoutDescriptor {
             },
             BindGroupLayoutEntry {
                 binding: 2,
-                visibility: ShaderStages::FRAGMENT,
+                // Terrain resolves its dynamic block light per vertex, so the ordinary vertex
+                // stage reads the same packed sources the fragment used to loop over.
+                visibility: ShaderStages::VERTEX_FRAGMENT,
                 ty: BindingType::Buffer {
                     ty: BufferBindingType::Uniform,
                     has_dynamic_offset: false,
@@ -142,6 +267,22 @@ pub(crate) fn layout() -> BindGroupLayoutDescriptor {
                         std::mem::size_of::<PointLightUniform>() as u64
                     ),
                 },
+                count: None,
+            },
+            BindGroupLayoutEntry {
+                binding: 3,
+                visibility: ShaderStages::VERTEX_FRAGMENT,
+                ty: BindingType::Texture {
+                    sample_type: TextureSampleType::Float { filterable: true },
+                    view_dimension: TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            BindGroupLayoutEntry {
+                binding: 4,
+                visibility: ShaderStages::VERTEX_FRAGMENT,
+                ty: BindingType::Sampler(SamplerBindingType::Filtering),
                 count: None,
             },
         ],
@@ -214,13 +355,11 @@ fn prepare(
     atmosphere: Option<Res<crate::atmosphere_render::AtmosphereGpu>>,
 ) {
     let inputs = world_lightmap_inputs(&input, &fullbright);
+    let table = LightmapUniform::new(light_table(inputs));
     if let Some(mut gpu) = gpu {
         if gpu.inputs != inputs {
-            queue.profiled_write_buffer(
-                &gpu.buffer,
-                0,
-                bytemuck::bytes_of(&LightmapUniform::new(light_table(inputs))),
-            );
+            queue.profiled_write_buffer(&gpu.buffer, 0, bytemuck::bytes_of(&table));
+            gpu.lightmap.write(&queue, &table.native_image());
             gpu.inputs = inputs;
         }
         let mut bind_group_changed = false;
@@ -246,15 +385,17 @@ fn prepare(
                 &gpu.buffer,
                 &gpu.atmosphere,
                 &gpu.point_light,
+                &gpu.lightmap,
             );
         }
         return;
     }
     let buffer = device.create_buffer_with_data(&BufferInitDescriptor {
         label: Some("world RGB lightmap"),
-        contents: bytemuck::bytes_of(&LightmapUniform::new(light_table(inputs))),
+        contents: bytemuck::bytes_of(&table),
         usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
     });
+    let lightmap = LightmapTexture::new(&device, &queue, &table.native_image());
     let atmosphere = atmosphere.map(|gpu| gpu.buffer.clone()).unwrap_or_else(|| {
         device.create_buffer_with_data(&BufferInitDescriptor {
             label: Some("fallback world atmosphere"),
@@ -268,7 +409,7 @@ fn prepare(
         contents: bytemuck::bytes_of(&point_light_uniform),
         usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
     });
-    let bind_group = bind_group(&device, &cache, &buffer, &atmosphere, &point_light);
+    let bind_group = bind_group(&device, &cache, &buffer, &atmosphere, &point_light, &lightmap);
     commands.insert_resource(LightmapGpu {
         buffer,
         bind_group,
@@ -276,6 +417,7 @@ fn prepare(
         atmosphere,
         point_light,
         point_light_input: point_light_uniform,
+        lightmap,
     });
 }
 
@@ -301,6 +443,7 @@ fn bind_group(
     light: &Buffer,
     atmosphere: &Buffer,
     point_light: &Buffer,
+    lightmap: &LightmapTexture,
 ) -> BindGroup {
     device.create_bind_group(
         "world lighting and fog",
@@ -317,6 +460,14 @@ fn bind_group(
             BindGroupEntry {
                 binding: 2,
                 resource: point_light.as_entire_binding(),
+            },
+            BindGroupEntry {
+                binding: 3,
+                resource: BindingResource::TextureView(&lightmap.view),
+            },
+            BindGroupEntry {
+                binding: 4,
+                resource: BindingResource::Sampler(&lightmap.sampler),
             },
         ],
     )
@@ -390,14 +541,23 @@ mod fullbright_tests {
                 WorldPointLightSource::default(),
             ],
         });
-        assert_eq!(uniform.enabled, [1.0, 0.0, 0.0, 0.0]);
+        // `y` is the packed-source count the fragment loop iterates.
+        assert_eq!(uniform.enabled, [1.0, 1.0, 0.0, 0.0]);
         assert_eq!(uniform.color, [1.0, 0.0, 0.25, 0.0]);
+        // The shader reads this host-evaluated `tint_to_gamma(color)` instead of paying three
+        // `pow` per lit fragment for a value that never changes within a frame.
+        assert_eq!(uniform.color_gamma[3], 0.0);
+        assert!((uniform.color_gamma[0] - 1.0).abs() < 1e-6);
+        assert_eq!(uniform.color_gamma[1], 0.0);
+        assert!((uniform.color_gamma[2] - 0.537_1).abs() < 1e-3);
+        // Packing drops the local light (non-finite radius) and the second additional source
+        // (non-finite intensity): both sanitize to off, so one live source remains.
         assert_eq!(
             uniform.sources,
             [
-                [0.0, -64.0, 2.0, 0.0],
                 [1.0, 2.0, 3.0, 9.0],
-                [4.0, 5.0, 6.0, 0.0],
+                [0.0; 4],
+                [0.0; 4],
                 [0.0; 4],
                 [0.0; 4],
                 [0.0; 4],
@@ -405,10 +565,13 @@ mod fullbright_tests {
                 [0.0; 4],
             ]
         );
-        assert_eq!(uniform.strengths[0], [0.0, 1.0, 0.0, 0.0]);
+        // The shader compares the ceiling against the running maximum, so it carries `* 15`.
+        assert_eq!(uniform.ceilings[0], [15.0, 0.0, 0.0, 0.0]);
+        assert_eq!(uniform.radii[0], [81.0, 0.0, 0.0, 0.0]);
 
         let active = PointLightUniform::from(WorldPointLight::default());
         assert_eq!(active.enabled[0], 0.0);
+        assert_eq!(active.enabled[1], 0.0);
         assert_eq!(active.sources, [[0.0; 4]; 8]);
 
         let remote_only = PointLightUniform::from(WorldPointLight {
@@ -428,8 +591,10 @@ mod fullbright_tests {
             ],
             ..WorldPointLight::default()
         });
-        assert_eq!(remote_only.sources[1], [1.0, 2.0, 3.0, 5.0]);
-        assert_eq!(remote_only.strengths[0][1], 0.5);
+        assert_eq!(remote_only.sources[0], [1.0, 2.0, 3.0, 5.0]);
+        assert_eq!(remote_only.ceilings[0][0], 7.5);
+        assert_eq!(remote_only.radii[0][0], 25.0);
+        assert_eq!(remote_only.enabled[1], 1.0);
         assert_eq!(remote_only.sources.len(), 8);
     }
 }

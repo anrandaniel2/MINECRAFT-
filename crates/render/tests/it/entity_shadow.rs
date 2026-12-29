@@ -1,9 +1,9 @@
-//! The production entity-shadow shader over a rendered floor: shaded pixels are the floor's
-//! encoded colour times the shadow multiplier, once, however many volumes overlap.
+//! The production entity-shadow shader over a rendered floor: a disc multiplies the floor's
+//! encoded colour by the shadow multiplier faded to nothing at its rim.
 use crate::gpu_snapshot::Gpu;
 use crate::shader_source;
 use bevy::math::{Mat4, Vec3};
-use render_model::{EntityShadow, EntityShadowParams, SHADOW_VOLUME_VERTICES, shadow_volume_mesh};
+use render_model::{EntityShadow, EntityShadowParams, SHADOW_QUAD_VERTICES, shadow_quad_mesh};
 use wgpu::util::DeviceExt;
 
 const SIDE: u32 = 64;
@@ -68,7 +68,7 @@ fn view_words(scene: &Scene) -> Vec<f32> {
     words
 }
 
-/// Requests the native formats used by the scene, sampled depth and overlap stencil.
+/// Requests the native formats used by the scene and its depth.
 fn fixture() -> Option<(Gpu, Vec<u32>)> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter = match bevy::tasks::block_on(instance.request_adapter(&Default::default())) {
@@ -86,7 +86,6 @@ fn fixture() -> Option<(Gpu, Vec<u32>)> {
                 wgpu::TextureFormat::Rgba8Unorm,
                 wgpu::TextureFormat::Rgba8UnormSrgb,
                 wgpu::TextureFormat::Depth32Float,
-                wgpu::TextureFormat::Stencil8,
             ]
             .into_iter()
             .all(|format| {
@@ -157,13 +156,6 @@ fn render(gpu: &Gpu, casters: &[EntityShadow], samples: u32) -> Vec<u8> {
         samples,
         &[],
     );
-    let stencil = texture(
-        wgpu::TextureFormat::Stencil8,
-        wgpu::TextureUsages::RENDER_ATTACHMENT,
-        samples,
-        &[],
-    );
-    let stencil_view = stencil.create_view(&Default::default());
     let encoded_view = target.create_view(&Default::default());
     let resolved_view = resolved.create_view(&Default::default());
     let (target_view, depth_view) = (
@@ -252,27 +244,14 @@ fn render(gpu: &Gpu, casters: &[EntityShadow], samples: u32) -> Vec<u8> {
             })],
         },
         primitive: wgpu::PrimitiveState {
-            cull_mode: Some(wgpu::Face::Front),
+            cull_mode: None,
             ..Default::default()
         },
         depth_stencil: Some(wgpu::DepthStencilState {
-            format: wgpu::TextureFormat::Stencil8,
+            format: wgpu::TextureFormat::Depth32Float,
             depth_write_enabled: Some(false),
-            depth_compare: Some(wgpu::CompareFunction::Always),
-            stencil: wgpu::StencilState {
-                front: wgpu::StencilFaceState {
-                    compare: wgpu::CompareFunction::NotEqual,
-                    pass_op: wgpu::StencilOperation::Replace,
-                    ..Default::default()
-                },
-                back: wgpu::StencilFaceState {
-                    compare: wgpu::CompareFunction::NotEqual,
-                    pass_op: wgpu::StencilOperation::Replace,
-                    ..Default::default()
-                },
-                read_mask: 0xff,
-                write_mask: 0xff,
-            },
+            depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
+            stencil: wgpu::StencilState::default(),
             bias: Default::default(),
         }),
         multisample: wgpu::MultisampleState {
@@ -316,7 +295,7 @@ fn render(gpu: &Gpu, casters: &[EntityShadow], samples: u32) -> Vec<u8> {
     let params = EntityShadowParams::new([0.7, 0.7, 0.7, 1.0]);
     let params = init(bytemuck::bytes_of(&params), wgpu::BufferUsages::UNIFORM);
     let mesh = init(
-        bytemuck::cast_slice(&shadow_volume_mesh()),
+        bytemuck::cast_slice(&shadow_quad_mesh()),
         wgpu::BufferUsages::VERTEX,
     );
     let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -329,14 +308,10 @@ fn render(gpu: &Gpu, casters: &[EntityShadow], samples: u32) -> Vec<u8> {
             },
             wgpu::BindGroupEntry {
                 binding: 1,
-                resource: wgpu::BindingResource::TextureView(&depth_view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 3,
                 resource: instances.as_entire_binding(),
             },
             wgpu::BindGroupEntry {
-                binding: 4,
+                binding: 2,
                 resource: params.as_entire_binding(),
             },
         ],
@@ -389,22 +364,21 @@ fn render(gpu: &Gpu, casters: &[EntityShadow], samples: u32) -> Vec<u8> {
                 },
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &stencil_view,
-                depth_ops: None,
-                stencil_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(0),
-                    store: wgpu::StoreOp::Discard,
+                view: &depth_view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
                 }),
+                stencil_ops: None,
             }),
             timestamp_writes: None,
             occlusion_query_set: None,
             multiview_mask: None,
         });
         pass.set_pipeline(&shadow);
-        pass.set_stencil_reference(1);
         pass.set_bind_group(0, &group, &[]);
         pass.set_vertex_buffer(0, mesh.slice(..));
-        pass.draw(0..SHADOW_VOLUME_VERTICES as u32, 0..casters.len() as u32);
+        pass.draw(0..SHADOW_QUAD_VERTICES as u32, 0..casters.len() as u32);
     }
     if samples > 1 {
         encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -468,91 +442,79 @@ fn at(pixels: &[u8], x: f32, z: f32) -> u8 {
     pixels[((row * SIDE + column) * 4) as usize]
 }
 
+/// The falloff the shader applies at `distance / radius`.
+fn falloff(distance: f32, radius: f32) -> f32 {
+    let ratio = (distance / radius).clamp(0.0, 1.0);
+    1.0 - ratio * ratio * (3.0 - 2.0 * ratio)
+}
+
 #[test]
-fn shadows_darken_the_floor_once_inside_each_footprint() {
+fn a_disc_darkens_the_floor_hardest_under_its_caster() {
     let Some((gpu, samples)) = fixture() else {
         return;
     };
-    let shaded = (f32::from(FLOOR_BYTE) * 0.7).round() as i32;
-    let caster = |x: f32, y: f32, radius: f32| EntityShadow {
-        feet: [x, y, 0.0],
+    let floor = f32::from(FLOOR_BYTE);
+    let caster = |x: f32, radius: f32| EntityShadow {
+        feet: [x, FLOOR_Y, 0.0],
         radius,
     };
     for samples in samples {
         let pixels = render(
             &gpu,
             &[
-                caster(0.0, FLOOR_Y, 1.0),
-                // Overlaps the first: the shared floor still darkens once.
-                caster(0.4, FLOOR_Y, 1.0),
-                // Hangs 3.5 radii above the floor, past the volume's reach.
-                caster(3.0, FLOOR_Y + 3.5, 1.0),
-                // 1.5 radii up: the floor sits inside a half-width footprint.
-                caster(-3.0, FLOOR_Y + 1.5, 1.0),
+                caster(0.0, 1.0),
+                // Overlaps the first: both discs multiply, as vanilla's quads do.
+                caster(0.4, 1.0),
             ],
             samples,
         );
-        let near = |byte: u8, expected: i32| (i32::from(byte) - expected).abs() <= 1;
+        let near = |byte: u8, expected: f32| (f32::from(byte) - expected).abs() <= 1.0;
+        let under = floor * 0.7;
+        assert!(near(at(&pixels, 0.0, 0.0), under), "centre: {}", at(&pixels, 0.0, 0.0));
+        // Both discs fade equally 0.2 from their centres, and both multiply.
+        let shared = floor * (1.0 - falloff(0.2, 1.0) * 0.3).powi(2);
         assert!(
-            near(at(&pixels, 0.0, 0.0), shaded),
-            "under the feet: {}",
-            at(&pixels, 0.0, 0.0)
-        );
-        assert!(
-            near(at(&pixels, 0.2, 0.0), shaded),
-            "overlap: {}",
+            near(at(&pixels, 0.2, 0.0), shared),
+            "overlap darkens twice: {}",
             at(&pixels, 0.2, 0.0)
         );
         assert!(
-            near(at(&pixels, 0.0, 1.2), i32::from(FLOOR_BYTE)),
-            "outside the footprint"
+            near(at(&pixels, 0.0, 1.2), floor),
+            "outside the rim: {}",
+            at(&pixels, 0.0, 1.2)
         );
         assert!(
-            near(at(&pixels, 3.0, 0.0), i32::from(FLOOR_BYTE)),
-            "beyond three radii"
+            near(at(&pixels, 4.5, 4.5), floor),
+            "open floor: {}",
+            at(&pixels, 4.5, 4.5)
         );
+        let rim = at(&pixels, 0.0, 0.7);
         assert!(
-            near(at(&pixels, -3.0, 0.0), shaded),
-            "1.5 radii below the feet"
-        );
-        assert!(
-            near(at(&pixels, -3.0, 0.62), i32::from(FLOOR_BYTE)),
-            "past the narrowed edge"
-        );
-        assert!(
-            near(at(&pixels, 4.5, 4.5), i32::from(FLOOR_BYTE)),
-            "open floor"
+            f32::from(rim) > under && f32::from(rim) < floor,
+            "the rim fades between the centre and the open floor: {rim}"
         );
     }
 }
 
-/// A camera inside the volume has no visible entry face to mark a shadow receiver.
+/// A caster with no radius covers nothing, so the floor is left alone.
 #[test]
-fn a_camera_inside_a_volume_does_not_shade_the_floor() {
+fn a_disc_with_no_radius_shades_nothing() {
     let Some((gpu, samples)) = fixture() else {
         return;
     };
-    // Feet 0.5 above the eye, radius 4: the volume reaches 12 blocks down past the floor.
-    let around_camera = EntityShadow {
-        feet: [0.0, FLOOR_Y + 10.5, 0.0],
-        radius: 4.0,
-    };
     for samples in samples {
-        let pixels = render(&gpu, &[around_camera], samples);
+        let pixels = render(
+            &gpu,
+            &[EntityShadow {
+                feet: [0.0, FLOOR_Y, 0.0],
+                radius: 0.0,
+            }],
+            samples,
+        );
         assert!(
             (i32::from(at(&pixels, 0.0, 0.0)) - i32::from(FLOOR_BYTE)).abs() <= 1,
-            "{samples}x MSAA camera inside volume: {}",
+            "{samples}x MSAA: {}",
             at(&pixels, 0.0, 0.0)
-        );
-        let ordinary = EntityShadow {
-            feet: [0.0, FLOOR_Y, 0.0],
-            radius: 1.0,
-        };
-        let pixels = render(&gpu, &[around_camera, ordinary], samples);
-        let shaded = (f32::from(FLOOR_BYTE) * 0.7).round() as i32;
-        assert!(
-            (i32::from(at(&pixels, 0.0, 0.0)) - shaded).abs() <= 1,
-            "{samples}x MSAA another caster still shades the floor"
         );
     }
 }

@@ -348,18 +348,27 @@ pub(in crate::chunk) fn cutout_indirect_command(
     (!quads.is_empty()).then(|| cube_quad_command(base_vertex, quads))
 }
 
-/// Draws for the solid runs whose faces can face the camera; `None` for an invalid cube stream.
+/// Draws for the solid runs whose faces can face the camera, each with the texture page its
+/// quads carry so a draw can bind that page; `None` for an invalid cube stream.
 pub(in crate::chunk) fn solid_indirect_commands(
     allocation: &GpuChunkAllocation,
     camera: Option<[f64; 3]>,
-) -> Option<impl Iterator<Item = DrawIndexedIndirectArgs>> {
+) -> Option<impl Iterator<Item = (u32, DrawIndexedIndirectArgs)>> {
     let (cube, layout, base_vertex) = cube_draw_base(allocation)?;
     let facing = camera.map_or(meshing::FaceMask::ALL, |camera| {
         meshing::sub_chunk_facing_faces(chunk_origin(allocation.key), camera)
     });
-    Some(layout.solid_runs(facing).map(move |run| {
-        cube_quad_command(base_vertex, cube.start + run.start..cube.start + run.end)
-    }))
+    Some(
+        layout
+            .page_runs(facing)
+            .into_iter()
+            .map(move |(page, run)| {
+                (
+                    page,
+                    cube_quad_command(base_vertex, cube.start + run.start..cube.start + run.end),
+                )
+            }),
+    )
 }
 
 pub(in crate::chunk) fn model_draw_command(
@@ -606,6 +615,10 @@ pub(in crate::chunk) struct ChunkIndirectBatch {
     pub(in crate::chunk) commands: Vec<DrawIndexedIndirectArgs>,
     /// The list, its allocations or its face selection changed since `commands` was built.
     pub(in crate::chunk) stale: bool,
+    /// Solid commands per texture page, in the page-major order `commands` stores them.
+    pub(in crate::chunk) page_counts: [u32; assets::MAX_TEXTURE_PAGES],
+    /// Per page, the byte offset and count of its commands inside the upload buffer.
+    pub(in crate::chunk) page_ranges: [(u64, u32); assets::MAX_TEXTURE_PAGES],
 }
 
 impl ChunkIndirectBatch {
@@ -618,6 +631,8 @@ impl ChunkIndirectBatch {
             command_count: 0,
             commands: Vec::new(),
             stale: true,
+            page_counts: [0; assets::MAX_TEXTURE_PAGES],
+            page_ranges: [(0, 0); assets::MAX_TEXTURE_PAGES],
         }
     }
 }

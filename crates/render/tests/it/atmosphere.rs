@@ -623,7 +623,7 @@ fn texture_backed_sky_shader_parses_validates_and_has_no_fullscreen_cloud_plane(
 }
 
 #[test]
-fn every_world_shader_uses_the_shared_distance_fog_uniform() {
+fn every_world_shader_keeps_the_shared_atmosphere_uniform_without_distance_fog() {
     for (name, shader) in [
         ("chunk", include_str!("../../src/chunk.wesl")),
         ("model", include_str!("../../src/model.wesl")),
@@ -648,13 +648,15 @@ fn every_world_shader_uses_the_shared_distance_fog_uniform() {
             module.types[uniform.ty].name.as_deref(),
             Some("AtmosphereUniform")
         );
+        // Distance fog is removed, but every world shader keeps the transfer entry point and the
+        // shared uniform, because the sky and the shader pack read the same fog fields.
         assert!(
             shader.contains("fn apply_distance_fog("),
-            "{name} is missing bounded distance fog"
+            "{name} is missing the shared fog entry point"
         );
         assert!(
-            shader.contains("distance(world_position, view.world_position)"),
-            "{name} fog must use camera-relative world distance, not depth"
+            !shader.contains("atmosphere.fog_end_time.x"),
+            "{name} still fades its colour by camera distance"
         );
     }
 }

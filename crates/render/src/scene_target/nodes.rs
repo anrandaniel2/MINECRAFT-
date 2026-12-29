@@ -58,7 +58,7 @@ pub(crate) fn scene_opaque<const AFTER_PACK: bool>(
         return;
     }
     let gamma = scene.is_some()
-        && crate::chunk::transparent::gamma_pass::opaque_gamma(
+        && super::opaque_gamma(
             camera.hdr,
             world
                 .get::<render_scene::EnhancedRendering>(entity)

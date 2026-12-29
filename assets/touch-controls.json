@@ -707,6 +707,13 @@
                 "$text": "Emotes",
                 "$active": "#touch_never_active"
               }
+            },
+            {
+              "copy_diagnostics@cinnabar_touch.utility_menu_item": {
+                "$control": "cinnabar.touch.copy_diagnostics",
+                "$text": "Copy Diagnostics",
+                "$active": "#touch_never_active"
+              }
             }
           ],
           "draggable": "both"

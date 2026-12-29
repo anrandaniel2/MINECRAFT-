@@ -41,6 +41,10 @@ pub(crate) struct ChunkPipeline {
     pub(in crate::chunk) depth_liquid_variants: Variants<RenderPipeline, ChunkPipelineSpecializer>,
     pub(in crate::chunk) bind_group_layout: BindGroupLayoutDescriptor,
     pub(in crate::chunk) transparent_bind_group_layout: BindGroupLayoutDescriptor,
+    /// The opaque layout plus one page's block and leaf arrays, which an opaque terrain draw
+    /// binds instead of all `assets::MAX_TEXTURE_PAGES` pages; see
+    /// [`crate::material_shader::PAGE_TEXTURE_BINDING`].
+    pub(in crate::chunk) page_bind_group_layout: BindGroupLayoutDescriptor,
 }
 
 impl FromWorld for ChunkPipeline {
@@ -72,6 +76,13 @@ impl FromWorld for ChunkPipeline {
         ] = descriptors::build(compact, tint_cache);
         let bind_group_layout = descriptor.layout[0].clone();
         let transparent_bind_group_layout = transparent_descriptor.layout[0].clone();
+        let mut page_bind_group_layout = bind_group_layout.clone();
+        page_bind_group_layout.entries.push(page_texture_layout_entry(
+            crate::material_shader::PAGE_TEXTURE_BINDING,
+        ));
+        page_bind_group_layout.entries.push(page_texture_layout_entry(
+            crate::material_shader::PAGE_LEAF_TEXTURE_BINDING,
+        ));
         let unit_variants = [
             &solid_descriptor,
             &descriptor,
@@ -85,14 +96,36 @@ impl FromWorld for ChunkPipeline {
             unit_variants,
             unit_supported: false,
             variants: Variants::new(ChunkPipelineSpecializer, descriptor),
-            solid_variants: Variants::new(ChunkPipelineSpecializer, solid_descriptor),
+            solid_variants: Variants::new(
+                ChunkPipelineSpecializer,
+                page_solid_descriptor(solid_descriptor, page_bind_group_layout.clone()),
+            ),
             model_variants: Variants::new(ChunkPipelineSpecializer, model_descriptor),
             transparent_variants: Variants::new(ChunkPipelineSpecializer, transparent_descriptor),
             depth_liquid_variants: Variants::new(ChunkPipelineSpecializer, depth_liquid_descriptor),
             bind_group_layout,
             transparent_bind_group_layout,
+            page_bind_group_layout,
         }
     }
+}
+
+/// Solid cubes sample the one page their draw bound: the same raster state and entry point, with
+/// the page layout and the shader definition that selects the page-shaped sampler.
+fn page_solid_descriptor(
+    mut descriptor: RenderPipelineDescriptor,
+    layout: BindGroupLayoutDescriptor,
+) -> RenderPipelineDescriptor {
+    descriptor.label = Some("packed solid chunk pipeline with one texture page".into());
+    descriptor.layout[0] = layout;
+    descriptor.vertex.shader_defs.push("PAGE_DRAW_STATE".into());
+    descriptor
+        .fragment
+        .as_mut()
+        .expect("solid fragment")
+        .shader_defs
+        .push("PAGE_DRAW_STATE".into());
+    descriptor
 }
 
 /// Reuses all raster state and reconstruction, changing only how the vertex addresses arrive.
@@ -141,6 +174,13 @@ impl Specializer<RenderPipeline> for ChunkPipelineSpecializer {
                 .vertex
                 .shader_defs
                 .retain(|definition| definition != &cache_def);
+        }
+        // Diagnostic feature ablation; empty unless `CINNABAR_TERRAIN_ABLATE` names a feature.
+        for definition in super::ablation::defs() {
+            descriptor.vertex.shader_defs.push((*definition).into());
+            if let Some(fragment) = descriptor.fragment.as_mut() {
+                fragment.shader_defs.push((*definition).into());
+            }
         }
         descriptor.multisample.count = key.msaa.samples();
         let cutout = descriptor.fragment.as_ref().is_some_and(|fragment| {
@@ -208,6 +248,21 @@ pub(crate) fn draw_offsets_layout() -> bevy::mesh::VertexBufferLayout {
             offset: 0,
             shader_location: 0,
         }],
+    }
+}
+
+/// The layout entry of one single-page terrain array: the page a draw binds instead of every
+/// page at once.
+pub(crate) fn page_texture_layout_entry(binding: u32) -> BindGroupLayoutEntry {
+    BindGroupLayoutEntry {
+        binding,
+        visibility: ShaderStages::FRAGMENT,
+        ty: BindingType::Texture {
+            sample_type: TextureSampleType::Float { filterable: true },
+            view_dimension: TextureViewDimension::D2Array,
+            multisampled: false,
+        },
+        count: None,
     }
 }
 

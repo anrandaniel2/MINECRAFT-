@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use assets::{MATERIAL_FLAG_ALPHA_CUTOUT, MATERIAL_FLAG_TWO_SIDED, Material};
+use assets::{MATERIAL_FLAG_ALPHA_CUTOUT, MATERIAL_FLAG_TWO_SIDED, MAX_TEXTURE_PAGES, Material};
 
 use crate::{Face, PackedQuad, SIDE};
 
@@ -95,7 +95,14 @@ pub fn is_single_sided_opaque(materials: &[Material], id: u32) -> bool {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct CubeQuadLayout {
     solid_ends: [u32; 6],
+    /// Cumulative local ends per `SOLID_FACE_ORDER` slot and page: every solid face run is also
+    /// grouped by texture page, so a draw can bind one page for a whole command.
+    page_ends: PageEnds,
 }
+
+/// Cumulative ends of the page sub-runs inside each solid face run, `[slot][page]`, with the
+/// slot in [`CubeQuadLayout::SOLID_FACE_ORDER`]. Repeated values mark a page a face lacks.
+pub type PageEnds = [[u32; MAX_TEXTURE_PAGES]; 6];
 
 impl CubeQuadLayout {
     /// Half of the camera octants select one contiguous run in this order, none in `Face::ALL`.
@@ -108,16 +115,70 @@ impl CubeQuadLayout {
         Face::PositiveZ,
     ];
 
-    /// Layout for `counts` solid quads per face, indexed by `Face as usize`.
+    /// Layout for `counts` solid quads per face, indexed by `Face as usize`, every quad on page
+    /// zero: the shape a page-less caller and a single-page face run share.
     #[must_use]
     pub fn from_solid_counts(counts: [u32; 6]) -> Self {
-        let mut end = 0_u32;
-        Self {
-            solid_ends: Self::SOLID_FACE_ORDER.map(|face| {
-                end = end.saturating_add(counts[face as usize]);
-                end
-            }),
+        let mut per_page = [[0_u32; MAX_TEXTURE_PAGES]; 6];
+        for (face, count) in counts.into_iter().enumerate() {
+            per_page[face][0] = count;
         }
+        Self::from_page_counts(per_page)
+    }
+
+    /// Layout for `counts[face][page]` solid quads, grouped by page inside every face run, so
+    /// [`Self::page_runs`] can hand each command a single page to bind.
+    #[must_use]
+    pub fn from_page_counts(counts: [[u32; MAX_TEXTURE_PAGES]; 6]) -> Self {
+        let mut solid_ends = [0_u32; 6];
+        let mut page_ends = [[0_u32; MAX_TEXTURE_PAGES]; 6];
+        let mut end = 0_u32;
+        for (slot, face) in Self::SOLID_FACE_ORDER.into_iter().enumerate() {
+            for (page, count) in counts[face as usize].into_iter().enumerate() {
+                end = end.saturating_add(count);
+                page_ends[slot][page] = end;
+            }
+            solid_ends[slot] = end;
+        }
+        Self { solid_ends, page_ends }
+    }
+
+    /// Page sub-runs of the solid runs whose face is in `facing`, each `(page, local range)` in
+    /// draw order.
+    #[must_use]
+    pub fn page_runs(self, facing: FaceMask) -> Vec<(u32, Range<u32>)> {
+        let ends = self.page_ends;
+        // Annotated because the merge below inspects `runs.last_mut()` before the first push, so
+        // nothing else pins the element type.
+        let mut runs: Vec<(u32, Range<u32>)> = Vec::new();
+        for (slot, face) in Self::SOLID_FACE_ORDER.into_iter().enumerate() {
+            if !facing.contains(face) {
+                continue;
+            }
+            let mut start = if slot == 0 {
+                0
+            } else {
+                self.solid_ends[slot - 1]
+            };
+            for (page, end) in ends[slot].into_iter().enumerate() {
+                if end > start {
+                    let page = page as u32;
+                    // Contiguous quads of one page stay one command, just as face runs merge.
+                    let merged = match runs.last_mut() {
+                        Some((last_page, run)) if *last_page == page && run.end == start => {
+                            run.end = end;
+                            true
+                        }
+                        _ => false,
+                    };
+                    if !merged {
+                        runs.push((page, start..end));
+                    }
+                }
+                start = start.max(end);
+            }
+        }
+        runs
     }
 
     #[must_use]
@@ -165,7 +226,39 @@ impl CubeQuadLayout {
                         quad.face() == face && is_single_sided_opaque(materials, quad.material_id())
                     })
             });
-        if honoured { self } else { Self::default() }
+        if honoured && self.pages_honoured(quads, materials) {
+            self
+        } else {
+            Self::default()
+        }
+    }
+
+    /// Whether every recorded page sub-run holds only quads of that page, so a draw that binds
+    /// one array per command cannot sample the wrong page.
+    fn pages_honoured(self, quads: &[PackedQuad], materials: &[Material]) -> bool {
+        let ends = self.page_ends;
+        Self::SOLID_FACE_ORDER
+            .into_iter()
+            .enumerate()
+            .all(|(slot, _)| {
+                let mut start = if slot == 0 {
+                    0
+                } else {
+                    self.solid_ends[slot - 1]
+                };
+                ends[slot].into_iter().enumerate().all(|(page, end)| {
+                    let pure = end <= start
+                        || quads.get(start as usize..end as usize).is_some_and(|run| {
+                            run.iter().all(|quad| {
+                                materials.get(quad.material_id() as usize).is_some_and(
+                                    |material| material.texture.page() as usize == page,
+                                )
+                            })
+                        });
+                    start = start.max(end);
+                    pure
+                })
+            })
     }
 
     const fn slot(face: Face) -> usize {
@@ -299,5 +392,69 @@ mod tests {
         assert!(!is_single_sided_opaque(&[varied, solid, cutout], 0));
         assert!(!is_single_sided_opaque(&[varied, solid], 0));
         assert!(!is_single_sided_opaque(&[solid], 1));
+    }
+
+    fn material_on_page(page: u32) -> Material {
+        Material {
+            texture: assets::TextureRef::new(page, 0).expect("page within the array limit"),
+            ..Material::unvaried()
+        }
+    }
+
+    #[test]
+    #[allow(clippy::single_range_in_vec_init)] // A one-element list of draw runs is the expectation.
+    fn page_runs_split_face_runs_without_moving_their_bounds() {
+        // Slot -X carries page 0 then page 2; slot +Y keeps one page; the rest stay empty.
+        let mut counts = [[0_u32; MAX_TEXTURE_PAGES]; 6];
+        counts[Face::NegativeX as usize] = [2, 0, 3, 0, 0];
+        counts[Face::PositiveY as usize] = [1, 0, 0, 0, 0];
+        let layout = CubeQuadLayout::from_page_counts(counts);
+        assert_eq!(layout.solid_len(), 6);
+        assert_eq!(layout.solid_runs(FaceMask::ALL).collect::<Vec<_>>(), [0..6]);
+        assert_eq!(
+            layout.page_runs(FaceMask::ALL),
+            vec![(0, 0..2), (2, 2..5), (0, 5..6)]
+        );
+        assert_eq!(
+            layout.page_runs(FaceMask::default().with(Face::PositiveY)),
+            vec![(0, 5..6)]
+        );
+        assert!(layout.page_runs(FaceMask::default()).is_empty());
+    }
+
+    #[test]
+    fn face_counts_place_every_quad_on_page_zero() {
+        let layout = CubeQuadLayout::from_solid_counts([1; 6]);
+        // One page across every face is a single command, so page grouping costs nothing.
+        assert_eq!(layout.page_runs(FaceMask::ALL), vec![(0, 0..6)]);
+        assert!(CubeQuadLayout::default().page_runs(FaceMask::ALL).is_empty());
+    }
+
+    #[test]
+    fn adjacent_pages_stay_separate_and_equal_pages_merge() {
+        let mut counts = [[0_u32; MAX_TEXTURE_PAGES]; 6];
+        counts[Face::NegativeX as usize] = [2, 0, 0, 0, 0];
+        counts[Face::PositiveX as usize] = [1, 0, 0, 0, 0];
+        counts[Face::PositiveZ as usize] = [0, 3, 0, 0, 0];
+        // -X and +X share page zero and merge across faces; +Z keeps its own page.
+        assert_eq!(
+            CubeQuadLayout::from_page_counts(counts).page_runs(FaceMask::ALL),
+            vec![(0, 0..3), (1, 3..6)]
+        );
+    }
+
+    #[test]
+    fn checked_rejects_a_page_partition_the_quads_do_not_honour() {
+        let mut counts = [[0_u32; MAX_TEXTURE_PAGES]; 6];
+        counts[Face::PositiveX as usize] = [1, 1, 0, 0, 0];
+        let layout = CubeQuadLayout::from_page_counts(counts);
+        let materials = [material_on_page(0), material_on_page(1)];
+        let quad =
+            |material_id: u32| PackedQuad::new([0, 0, 0], Face::PositiveX, 1, 1, material_id);
+        assert_eq!(layout.checked(&[quad(0), quad(1)], &materials), layout);
+        assert_eq!(
+            layout.checked(&[quad(1), quad(0)], &materials),
+            CubeQuadLayout::default()
+        );
     }
 }

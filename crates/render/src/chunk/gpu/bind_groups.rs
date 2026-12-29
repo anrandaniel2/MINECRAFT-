@@ -483,6 +483,7 @@ pub(in crate::chunk) fn prepare_chunk_bind_group(
     let Some(view_binding) = view_uniforms.uniforms.binding() else {
         arena.bind_group = None;
         arena.transparent_bind_group = None;
+        arena.page_bind_groups = Default::default();
         arena.bind_group_buffers = None;
         return;
     };
@@ -498,6 +499,7 @@ pub(in crate::chunk) fn prepare_chunk_bind_group(
         if !compact.prepare(&render_device, &render_queue, &mut entries) {
             arena.bind_group = None;
             arena.transparent_bind_group = None;
+            arena.page_bind_groups = Default::default();
             arena.bind_group_buffers = None;
             return;
         }
@@ -525,6 +527,32 @@ pub(in crate::chunk) fn prepare_chunk_bind_group(
         &pipeline_cache.get_bind_group_layout(&pipeline.bind_group_layout),
         &opaque_entries,
     );
+    // One group per physical page: an opaque terrain draw binds the page its quads carry, so the
+    // fragment samples that page instead of branching across every page array. The two page
+    // entries are swapped in place so no entry list is duplicated per page.
+    let page_layout = pipeline_cache.get_bind_group_layout(&pipeline.page_bind_group_layout);
+    let page_bind_groups = {
+        // The entry list borrows the arena, so it is dropped before the groups are published.
+        let mut page_entries = opaque_entries;
+        std::array::from_fn(|page| {
+            page_entries.push(BindGroupEntry {
+                binding: crate::material_shader::PAGE_TEXTURE_BINDING,
+                resource: BindingResource::TextureView(&texture_assets.views[page]),
+            });
+            page_entries.push(BindGroupEntry {
+                binding: crate::material_shader::PAGE_LEAF_TEXTURE_BINDING,
+                resource: BindingResource::TextureView(&texture_assets.native_leaf_views[page]),
+            });
+            let group = render_device.create_bind_group(
+                "opaque terrain page bind group",
+                &page_layout,
+                &page_entries,
+            );
+            page_entries.truncate(page_entries.len() - 2);
+            Some(group)
+        })
+    };
+    arena.page_bind_groups = page_bind_groups;
     arena.bind_group = Some(bind_group);
     arena.transparent_bind_group = Some(transparent_bind_group);
     arena.bind_group_buffers = Some(buffers);
