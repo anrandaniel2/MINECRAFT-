@@ -79,6 +79,7 @@ members = [
     "crates/render-mode",
     "crates/render-model",
     "crates/render-scene",
+    "crates/render-vulkan",
     "crates/inventory",
     "crates/launcher",
     "crates/launcher-host",
@@ -157,6 +158,9 @@ wgpu = { version = "31.0.1", default-features = false, features = ["noop", "std"
 # builds agree on naga and nothing above it (wgpu, bevy_render) builds twice. `glsl-in` is the
 # Java shader-pack frontend; it adds only naga's GLSL parser and pp-rs.
 naga = { version = "31.0.1", features = ["glsl-in", "wgsl-in"] }
+# Direct Vulkan bindings for render-vulkan; ash 0.38 is already locked via gpu-allocator/wgpu-hal.
+ash = "0.38"
+raw-window-handle = "0.6"
 # The pack loader uses preserved text and Iris recovery. Naga keeps its released token API.
 pp-rs = { git = "https://github.com/cinnabar-mc/glslpp-rs", rev = "949f1178cd660d3bcd1ec70181a10cf70e4b95b6" }
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tga"] }
