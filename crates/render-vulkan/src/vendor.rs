@@ -99,7 +99,8 @@ impl VendorProfile {
         match vendor {
             GpuVendor::Qualcomm => Self {
                 vendor,
-                spirv_version,
+                // Adreno tops out at SPIR-V 1.3 in the incumbent backend matrix.
+                spirv_version: generic_spirv.min((1, 3)),
                 label_varyings: false,
                 serialize_pipeline_creation: true,
                 terrain_cpu_culling_required: false,

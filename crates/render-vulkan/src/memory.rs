@@ -297,7 +297,7 @@ impl Allocator {
     #[must_use]
     pub fn bind_target(&self, allocation: Allocation) -> Option<(vk::DeviceMemory, u64)> {
         let block = self.blocks.get(allocation.block)?;
-        (block.memory_type == allocation.memory_type).then(|| (block.memory, allocation.offset))
+        (block.memory_type == allocation.memory_type).then_some((block.memory, allocation.offset))
     }
 
     /// Current use snapshot.
@@ -361,7 +361,9 @@ mod tests {
         assert_eq!(list.allocate(24, 8), Some(0));
         // Next free byte is 24; a 16-byte-aligned allocation lands at 32.
         assert_eq!(list.allocate(16, 16), Some(32));
-        assert_eq!(list.total_free(), 1024 - 24 - 8 - 16);
+        assert_eq!(list.total_free(), 1024 - 24 - 16);
+        // The 8 padding bytes before the aligned allocation remain usable.
+        assert_eq!(list.allocate(8, 8), Some(24));
     }
 
     #[test]

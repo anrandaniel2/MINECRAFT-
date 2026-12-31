@@ -171,6 +171,7 @@ impl Swapchain {
         let capabilities = wrap("get_physical_device_surface_capabilities_khr", unsafe {
             surface_loader.get_physical_device_surface_capabilities(physical_device, surface)
         })?;
+        // SAFETY: Read-only surface queries on this device/surface pair.
         let formats = wrap("get_physical_device_surface_formats_khr", unsafe {
             surface_loader.get_physical_device_surface_formats(physical_device, surface)
         })?;
@@ -189,6 +190,7 @@ impl Swapchain {
             .copied()
             .or_else(|| formats.first().copied())
             .ok_or(Error::SurfaceUnsupported)?;
+        // SAFETY: Read-only surface queries on this device/surface pair.
         let modes = wrap("get_physical_device_surface_present_modes_khr", unsafe {
             surface_loader.get_physical_device_surface_present_modes(physical_device, surface)
         })?;
@@ -332,7 +334,7 @@ impl Swapchain {
             )
         } {
             Ok(pair) => Ok(pair),
-            Err(vk::VkResult::ERROR_OUT_OF_DATE_KHR) => Err(Error::SwapchainOutOfDate),
+            Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => Err(Error::SwapchainOutOfDate),
             Err(result) => Err(Error::vulkan("acquire_next_image_khr", result)),
         }
     }
@@ -352,7 +354,7 @@ impl Swapchain {
         // SAFETY: The queue, swapchain and semaphores belong to the live renderer.
         match unsafe { self.loader.queue_present(queue, &present_info) } {
             Ok(suboptimal) => Ok(suboptimal),
-            Err(vk::VkResult::ERROR_OUT_OF_DATE_KHR) => Err(Error::SwapchainOutOfDate),
+            Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => Err(Error::SwapchainOutOfDate),
             Err(result) => Err(Error::vulkan("queue_present_khr", result)),
         }
     }

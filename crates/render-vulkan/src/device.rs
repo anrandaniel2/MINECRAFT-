@@ -107,7 +107,7 @@ fn queue_family_roles(
         .map(|index| index as u32);
     // Prefer the graphics family when it presents; otherwise the first present one.
     let present = match (graphics, present) {
-        (Some(g), Some(p)) if present_support[g as usize] => Some(g as u32),
+        (Some(g), Some(_)) if present_support[g] => Some(g as u32),
         (_, present) => present,
     };
     let transfer = families.iter().position(|f| {
@@ -130,14 +130,14 @@ pub fn create_instance(
     validation: bool,
 ) -> Result<(Instance, u32)> {
     // SAFETY: Enumerating the loader version only reads loader tables.
-    let supported_api = unsafe { entry.enumerate_instance_version() }
-        .unwrap_or_else(|_| vk::make_api_version(0, 1, 0, 0));
+    let supported_api = unsafe { entry.try_enumerate_instance_version() }
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| vk::make_api_version(0, 1, 0, 0));
     let api_version = REQUESTED_API_VERSION
         .min(supported_api)
         .max(vk::API_VERSION_1_0);
-    // SAFETY: The byte string is a NUL-terminated literal, valid for the call.
-    let validation_layer =
-        unsafe { CStr::from_bytes_with_nul_unchecked(b"VK_LAYER_KHRONOS_validation\0") };
+    let validation_layer = c"VK_LAYER_KHRONOS_validation";
     let mut layer_ptrs: Vec<*const std::ffi::c_char> = Vec::new();
     if validation {
         // SAFETY: Reading the available layer list only.
@@ -153,8 +153,7 @@ pub fn create_instance(
     }
     let extension_ptrs: Vec<*const std::ffi::c_char> =
         extension_names.iter().map(|name| name.as_ptr()).collect();
-    // SAFETY: A static literal name, terminated and valid for the call.
-    let app_name = unsafe { CStr::from_bytes_with_nul_unchecked(b"Cinnabar\0") };
+    let app_name = c"Cinnabar";
     let app_info = vk::ApplicationInfo::default()
         .application_name(app_name)
         .application_version(vk::make_api_version(0, 0, 4, 6))
@@ -240,7 +239,7 @@ pub fn select_device(
     }
     // SAFETY: The instance is alive; enumeration follows the Vulkan contract.
     let devices = unsafe { instance.enumerate_physical_devices() }.map_err(|result| {
-        if result == vk::VkResult::ERROR_INITIALIZATION_FAILED {
+        if result == vk::Result::ERROR_INITIALIZATION_FAILED {
             Error::NoPhysicalDevice
         } else {
             Error::vulkan("enumerate_physical_devices", result)
@@ -253,6 +252,7 @@ pub fn select_device(
     for physical_device in devices {
         // SAFETY: Read-only property queries on a device of this instance.
         let properties = unsafe { instance.get_physical_device_properties(physical_device) };
+        // SAFETY: Read-only property queries on a device of this instance.
         let families =
             unsafe { instance.get_physical_device_queue_family_properties(physical_device) };
         let present_support: Vec<bool> = match (surface, surface_loader) {
@@ -378,9 +378,9 @@ pub fn create_logical_device(
         sampler_anisotropy: u32::from(caps.sampler_anisotropy),
         ..Default::default()
     };
-    let mut features13 = vk::PhysicalDeviceVulkan13Features::default();
-    features13.dynamic_rendering = u32::from(caps.dynamic_rendering);
-    features13.synchronization2 = u32::from(caps.synchronization2);
+    let mut features13 = vk::PhysicalDeviceVulkan13Features::default()
+        .dynamic_rendering(caps.dynamic_rendering)
+        .synchronization2(caps.synchronization2);
     let mut create_info = vk::DeviceCreateInfo::default()
         .queue_create_infos(&queue_infos)
         .enabled_extension_names(&extension_ptrs)

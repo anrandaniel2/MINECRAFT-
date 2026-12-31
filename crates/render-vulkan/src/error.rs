@@ -15,7 +15,7 @@ pub enum Error {
         /// The call that failed, e.g. `create_device`.
         op: &'static str,
         /// The code the driver returned.
-        result: vk::VkResult,
+        result: vk::Result,
     },
     /// The system Vulkan loader library could not be loaded.
     LoaderUnavailable,
@@ -43,13 +43,13 @@ pub enum Error {
 
 impl Error {
     /// Wraps a failed Vulkan call.
-    pub fn vulkan(op: &'static str, result: vk::VkResult) -> Self {
+    pub fn vulkan(op: &'static str, result: vk::Result) -> Self {
         Self::Vulkan { op, result }
     }
 }
 
 /// Converts an `ash` call result into a backend result tagged with the operation.
-pub(crate) fn wrap<T>(op: &'static str, result: Result<T, vk::VkResult>) -> Result<T> {
+pub(crate) fn wrap<T>(op: &'static str, result: std::result::Result<T, vk::Result>) -> Result<T> {
     result.map_err(|code| Error::vulkan(op, code))
 }
 

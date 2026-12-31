@@ -26,6 +26,10 @@ const FRAGMENT_WGSL: &str = r#"
 /// device (no loader/ICD in the sandbox) the test reports the missing fixture
 /// and passes, matching the existing SPIR-V tests' convention.
 #[test]
+#[expect(
+    clippy::print_stderr,
+    reason = "a missing-GPU skip notice belongs on stderr, not in diagnostics"
+)]
 fn renders_a_triangle_offscreen() {
     let mut renderer = match Renderer::new(&RendererConfig::default()) {
         Ok(renderer) => renderer,

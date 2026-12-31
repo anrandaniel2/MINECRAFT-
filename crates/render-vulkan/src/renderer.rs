@@ -167,7 +167,8 @@ impl OneTimeSubmitter {
         // resetting it is valid.
         unsafe { self.device.reset_fences(&[self.fence]) }
             .map_err(|result| Error::vulkan("reset_fences(transfer)", result))?;
-        let submit_info = vk::SubmitInfo::default().command_buffers(&[self.command_buffer]);
+        let command_buffers = [self.command_buffer];
+        let submit_info = vk::SubmitInfo::default().command_buffers(&command_buffers);
         // SAFETY: Submitting a finished buffer with our fence on a live queue.
         unsafe { self.device.queue_submit(queue, &[submit_info], self.fence) }
             .map_err(|result| Error::vulkan("queue_submit(transfer)", result))?;
@@ -236,7 +237,9 @@ impl Drop for AssemblyCleanup {
 
 /// The native Vulkan renderer. See the module docs for ownership rules.
 pub struct Renderer {
-    entry: Entry,
+    // Keepalive: owns the loaded loader library the instance's function
+    // pointers dispatch into; must outlive `instance` (dropped last in `Drop`).
+    _entry: Entry,
     instance: Instance,
     device: ash::Device,
     graphics_queue: vk::Queue,
@@ -268,16 +271,11 @@ impl Renderer {
             let platform = surface_instance_extension(&handles.window)?;
             owned_extension_names
                 .push(CString::new(platform).expect("a static extension name has no NUL"));
-            // SAFETY: A static literal, NUL-terminated.
-            extension_refs
-                .push(unsafe { CStr::from_bytes_with_nul_unchecked(b"VK_KHR_surface\0") });
+            extension_refs.push(c"VK_KHR_surface");
         }
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         {
-            // SAFETY: A static literal, NUL-terminated.
-            extension_refs.push(unsafe {
-                CStr::from_bytes_with_nul_unchecked(b"VK_KHR_portability_enumeration\0")
-            });
+            extension_refs.push(c"VK_KHR_portability_enumeration");
         }
         for name in &owned_extension_names {
             extension_refs.push(name.as_c_str());
@@ -349,7 +347,7 @@ impl Renderer {
         let surface = cleanup.surface.take();
         cleanup.disarm();
         Ok(Self {
-            entry,
+            _entry: entry,
             instance,
             device,
             graphics_queue: logical.graphics_queue,
@@ -732,7 +730,8 @@ impl Renderer {
         wrap("end_command_buffer", unsafe {
             self.device.end_command_buffer(slot.command_buffer)
         })?;
-        let submit_info = vk::SubmitInfo::default().command_buffers(&[slot.command_buffer]);
+        let command_buffers = [slot.command_buffer];
+        let submit_info = vk::SubmitInfo::default().command_buffers(&command_buffers);
         // SAFETY: Submitting a finished buffer with the slot's fence.
         wrap("queue_submit", unsafe {
             self.device
