@@ -108,11 +108,7 @@ fn renders_a_triangle_offscreen() {
     // SAFETY: Recording between begin_frame and submit_frame on this
     // renderer's own device, pipeline and framebuffer.
     unsafe {
-        device.cmd_begin_render_pass(
-            command_buffer,
-            &begin_info,
-            vk::SubpassContents::INLINE,
-        );
+        device.cmd_begin_render_pass(command_buffer, &begin_info, vk::SubpassContents::INLINE);
         device.cmd_bind_pipeline(command_buffer, vk::PipelineBindPoint::GRAPHICS, pipeline);
         device.cmd_draw(command_buffer, 3, 1, 0, 0);
         device.cmd_end_render_pass(command_buffer);

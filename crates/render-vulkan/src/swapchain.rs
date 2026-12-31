@@ -168,19 +168,12 @@ impl Swapchain {
     ) -> Result<Self> {
         let loader = ash::khr::swapchain::Device::new(instance, device);
         // SAFETY: Read-only surface queries on this device/surface pair.
-        let capabilities = wrap(
-            "get_physical_device_surface_capabilities_khr",
-            unsafe {
-                surface_loader
-                    .get_physical_device_surface_capabilities(physical_device, surface)
-            },
-        )?;
-        let formats = wrap(
-            "get_physical_device_surface_formats_khr",
-            unsafe {
-                surface_loader.get_physical_device_surface_formats(physical_device, surface)
-            },
-        )?;
+        let capabilities = wrap("get_physical_device_surface_capabilities_khr", unsafe {
+            surface_loader.get_physical_device_surface_capabilities(physical_device, surface)
+        })?;
+        let formats = wrap("get_physical_device_surface_formats_khr", unsafe {
+            surface_loader.get_physical_device_surface_formats(physical_device, surface)
+        })?;
         let format = formats
             .iter()
             .find(|f| {
@@ -196,13 +189,9 @@ impl Swapchain {
             .copied()
             .or_else(|| formats.first().copied())
             .ok_or(Error::SurfaceUnsupported)?;
-        let modes = wrap(
-            "get_physical_device_surface_present_modes_khr",
-            unsafe {
-                surface_loader
-                    .get_physical_device_surface_present_modes(physical_device, surface)
-            },
-        )?;
+        let modes = wrap("get_physical_device_surface_present_modes_khr", unsafe {
+            surface_loader.get_physical_device_surface_present_modes(physical_device, surface)
+        })?;
         let preferred = match preference {
             PresentPreference::Immediate => vk::PresentModeKHR::IMMEDIATE,
             PresentPreference::Mailbox => vk::PresentModeKHR::MAILBOX,
@@ -221,9 +210,10 @@ impl Swapchain {
         } else {
             let wanted = desired_extent.unwrap_or(capabilities.min_image_extent);
             vk::Extent2D {
-                width: wanted
-                    .width
-                    .clamp(capabilities.min_image_extent.width, capabilities.max_image_extent.width),
+                width: wanted.width.clamp(
+                    capabilities.min_image_extent.width,
+                    capabilities.max_image_extent.width,
+                ),
                 height: wanted.height.clamp(
                     capabilities.min_image_extent.height,
                     capabilities.max_image_extent.height,
@@ -284,10 +274,9 @@ impl Swapchain {
             loader.create_swapchain(&create_info, None)
         })?;
         // SAFETY: The swapchain was just created.
-        let images = wrap(
-            "get_swapchain_images_khr",
-            unsafe { loader.get_swapchain_images(handle) },
-        )?;
+        let images = wrap("get_swapchain_images_khr", unsafe {
+            loader.get_swapchain_images(handle)
+        })?;
         let mut views = Vec::with_capacity(images.len());
         for &image in &images {
             let view_info = vk::ImageViewCreateInfo::default()
@@ -335,8 +324,12 @@ impl Swapchain {
     ) -> Result<(u32, bool)> {
         // SAFETY: The swapchain and semaphore belong to the live renderer.
         match unsafe {
-            self.loader
-                .acquire_next_image(self.handle, timeout_ns, image_available, vk::Fence::null())
+            self.loader.acquire_next_image(
+                self.handle,
+                timeout_ns,
+                image_available,
+                vk::Fence::null(),
+            )
         } {
             Ok(pair) => Ok(pair),
             Err(vk::VkResult::ERROR_OUT_OF_DATE_KHR) => Err(Error::SwapchainOutOfDate),

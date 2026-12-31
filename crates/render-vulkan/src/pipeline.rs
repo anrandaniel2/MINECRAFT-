@@ -58,8 +58,7 @@ pub fn create_pipeline_layout(
     device: &ash::Device,
     set_layouts: &[vk::DescriptorSetLayout],
 ) -> Result<vk::PipelineLayout> {
-    let create_info =
-        vk::PipelineLayoutCreateInfo::default().set_layouts(set_layouts);
+    let create_info = vk::PipelineLayoutCreateInfo::default().set_layouts(set_layouts);
     // SAFETY: Plain layout creation on a live device.
     unsafe { device.create_pipeline_layout(&create_info, None) }
         .map_err(|result| Error::vulkan("create_pipeline_layout", result))
@@ -125,8 +124,7 @@ pub fn create_graphics_pipeline(
     let fragment_entry = CString::new(desc.fragment_entry)
         .map_err(|_| Error::Shader("fragment entry point contains a NUL byte".into()))?;
     let vertex_module_info = vk::ShaderModuleCreateInfo::default().code(desc.vertex_shader);
-    let fragment_module_info =
-        vk::ShaderModuleCreateInfo::default().code(desc.fragment_shader);
+    let fragment_module_info = vk::ShaderModuleCreateInfo::default().code(desc.fragment_shader);
     // SAFETY: The SPIR-V words come from the shader module (validated upstream)
     // and outlive these calls.
     let vertex_module = unsafe { device.create_shader_module(&vertex_module_info, None) }
@@ -221,9 +219,8 @@ pub fn create_graphics_pipeline(
         device.destroy_shader_module(vertex_module, None);
         device.destroy_shader_module(fragment_module, None);
     }
-    let mut pipelines = pipelines.map_err(|(_, result)| {
-        Error::vulkan("create_graphics_pipelines", result)
-    })?;
+    let mut pipelines =
+        pipelines.map_err(|(_, result)| Error::vulkan("create_graphics_pipelines", result))?;
     Ok(pipelines.pop().expect("one pipeline was requested"))
 }
 

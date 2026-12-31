@@ -20,7 +20,9 @@ use crate::error::{Error, Result, wrap};
 use crate::frame::FrameSet;
 use crate::memory::{Allocation, Allocator, AllocatorStats};
 use crate::pipeline::{self, GraphicsPipelineDesc};
-use crate::swapchain::{PresentPreference, SurfaceHandles, Swapchain, create_surface, surface_instance_extension};
+use crate::swapchain::{
+    PresentPreference, SurfaceHandles, Swapchain, create_surface, surface_instance_extension,
+};
 use crate::vendor::VendorProfile;
 use ash::{Entry, Instance, vk};
 use std::ffi::{CStr, CString};
@@ -122,8 +124,7 @@ impl OneTimeSubmitter {
         let command_buffer = wrap("allocate_command_buffers(transfer)", unsafe {
             device.allocate_command_buffers(&alloc_info)
         })?[0];
-        let fence_info =
-            vk::FenceCreateInfo::default().flags(vk::FenceCreateFlags::SIGNALED);
+        let fence_info = vk::FenceCreateInfo::default().flags(vk::FenceCreateFlags::SIGNALED);
         // SAFETY: Plain fence creation; starting signalled lets `run` reset it
         // uniformly before every submission.
         let fence = wrap("create_fence(transfer)", unsafe {
@@ -150,11 +151,14 @@ impl OneTimeSubmitter {
                 .reset_command_buffer(self.command_buffer, vk::CommandBufferResetFlags::empty())
         }
         .map_err(|result| Error::vulkan("reset_command_buffer(transfer)", result))?;
-        let begin_info =
-            vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
+        let begin_info = vk::CommandBufferBeginInfo::default()
+            .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
         // SAFETY: Recording into an idle, reset buffer.
-        unsafe { self.device.begin_command_buffer(self.command_buffer, &begin_info) }
-            .map_err(|result| Error::vulkan("begin_command_buffer(transfer)", result))?;
+        unsafe {
+            self.device
+                .begin_command_buffer(self.command_buffer, &begin_info)
+        }
+        .map_err(|result| Error::vulkan("begin_command_buffer(transfer)", result))?;
         record(&self.device, self.command_buffer);
         // SAFETY: Recording above was well-formed by construction of the callers.
         unsafe { self.device.end_command_buffer(self.command_buffer) }
@@ -178,7 +182,8 @@ impl OneTimeSubmitter {
             // SAFETY: The renderer waited for idle; handles are destroyed once.
             unsafe {
                 self.device.destroy_fence(self.fence, None);
-                self.device.free_command_buffers(self.pool, &[self.command_buffer]);
+                self.device
+                    .free_command_buffers(self.pool, &[self.command_buffer]);
                 self.device.destroy_command_pool(self.pool, None);
             }
             self.pool = vk::CommandPool::null();
@@ -261,17 +266,18 @@ impl Renderer {
         let mut extension_refs: Vec<&CStr> = Vec::new();
         if let Some(handles) = &config.surface {
             let platform = surface_instance_extension(&handles.window)?;
-            owned_extension_names.push(
-                CString::new(platform).expect("a static extension name has no NUL"),
-            );
+            owned_extension_names
+                .push(CString::new(platform).expect("a static extension name has no NUL"));
             // SAFETY: A static literal, NUL-terminated.
-            extension_refs.push(unsafe { CStr::from_bytes_with_nul_unchecked(b"VK_KHR_surface\0") });
+            extension_refs
+                .push(unsafe { CStr::from_bytes_with_nul_unchecked(b"VK_KHR_surface\0") });
         }
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         {
             // SAFETY: A static literal, NUL-terminated.
-            extension_refs
-                .push(unsafe { CStr::from_bytes_with_nul_unchecked(b"VK_KHR_portability_enumeration\0") });
+            extension_refs.push(unsafe {
+                CStr::from_bytes_with_nul_unchecked(b"VK_KHR_portability_enumeration\0")
+            });
         }
         for name in &owned_extension_names {
             extension_refs.push(name.as_c_str());
@@ -402,7 +408,9 @@ impl Renderer {
     /// Waits until all submitted GPU work is complete.
     pub fn wait_idle(&self) -> Result<()> {
         // SAFETY: Waiting on an idle-capable live device.
-        wrap("device_wait_idle", unsafe { self.device.device_wait_idle() })
+        wrap("device_wait_idle", unsafe {
+            self.device.device_wait_idle()
+        })
     }
 
     /// Creates one suballocated buffer.
@@ -454,9 +462,7 @@ impl Renderer {
             .expect("fresh allocation binds");
         // SAFETY: Binding our own allocation at its sub-offset; requirements
         // (size/alignment/type bits) came from this buffer.
-        if let Err(result) =
-            unsafe { self.device.bind_buffer_memory(handle, memory, offset) }
-        {
+        if let Err(result) = unsafe { self.device.bind_buffer_memory(handle, memory, offset) } {
             self.allocator.free(allocation);
             // SAFETY: The buffer is unbound and destroyed exactly once here.
             unsafe { self.device.destroy_buffer(handle, None) };
@@ -531,9 +537,7 @@ impl Renderer {
             .bind_target(allocation)
             .expect("fresh allocation binds");
         // SAFETY: Binding our own allocation; requirements came from this image.
-        if let Err(result) =
-            unsafe { self.device.bind_image_memory(handle, memory, offset) }
-        {
+        if let Err(result) = unsafe { self.device.bind_image_memory(handle, memory, offset) } {
             self.allocator.free(allocation);
             // SAFETY: The image is unbound and destroyed exactly once here.
             unsafe { self.device.destroy_image(handle, None) };
@@ -616,8 +620,11 @@ impl Renderer {
         if self.allocator.is_host_visible(buffer.allocation) {
             return self.write_mapped(buffer, offset, data);
         }
-        let staging =
-            self.create_buffer(data.len() as u64, vk::BufferUsageFlags::TRANSFER_SRC, MemoryClass::HostVisible)?;
+        let staging = self.create_buffer(
+            data.len() as u64,
+            vk::BufferUsageFlags::TRANSFER_SRC,
+            MemoryClass::HostVisible,
+        )?;
         let staged = self.write_mapped(&staging, 0, data);
         let copied = staged.and_then(|()| {
             let queue = self.graphics_queue;
@@ -691,7 +698,8 @@ impl Renderer {
                     .map_memory(memory, base, bytes, vk::MemoryMapFlags::empty())
             })?;
             // SAFETY: `ptr` covers exactly `bytes` of the staging allocation.
-            let data = unsafe { std::slice::from_raw_parts(ptr.cast::<u8>(), bytes as usize) }.to_vec();
+            let data =
+                unsafe { std::slice::from_raw_parts(ptr.cast::<u8>(), bytes as usize) }.to_vec();
             // SAFETY: The mapping came from the matching `map_memory` above.
             unsafe { self.device.unmap_memory(memory) };
             Ok(data)
@@ -758,10 +766,11 @@ impl Renderer {
         &mut self,
         desc: &GraphicsPipelineDesc<'_>,
     ) -> Result<vk::Pipeline> {
-        let _serialization = self
-            .profile
-            .serialize_pipeline_creation
-            .then(|| self.compile_lock.lock().unwrap_or_else(|poison| poison.into_inner()));
+        let _serialization = self.profile.serialize_pipeline_creation.then(|| {
+            self.compile_lock
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+        });
         pipeline::create_graphics_pipeline(&self.device, self.pipeline_cache, desc)
     }
 
@@ -819,7 +828,10 @@ impl Drop for Renderer {
         }
         // SAFETY: The cache was created by `new` and is destroyed exactly once,
         // after idle, before the device.
-        unsafe { self.device.destroy_pipeline_cache(self.pipeline_cache, None) };
+        unsafe {
+            self.device
+                .destroy_pipeline_cache(self.pipeline_cache, None)
+        };
         for (image, view) in self.live_images.drain(..) {
             // SAFETY: Tracked images/views belong to this renderer.
             unsafe {
@@ -838,8 +850,7 @@ impl Drop for Renderer {
         // and instance now go away in dependency order.
         unsafe {
             self.device.destroy_device(None);
-            if let (Some(loader), Some(surface)) =
-                (self.surface_loader.take(), self.surface.take())
+            if let (Some(loader), Some(surface)) = (self.surface_loader.take(), self.surface.take())
             {
                 loader.destroy_surface(surface, None);
             }

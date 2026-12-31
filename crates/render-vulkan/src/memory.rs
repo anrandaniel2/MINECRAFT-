@@ -39,7 +39,10 @@ impl FreeList {
     pub fn new(total: u64) -> Self {
         Self {
             ranges: if total > 0 {
-                vec![FreeRange { offset: 0, size: total }]
+                vec![FreeRange {
+                    offset: 0,
+                    size: total,
+                }]
             } else {
                 Vec::new()
             },
@@ -230,9 +233,9 @@ impl Allocator {
             return Err(Error::ZeroAllocation);
         }
         let alignment = alignment.max(1);
-        let memory_type =
-            self.find_memory_type(type_bits, required, preferred)
-                .ok_or(Error::MemoryTypeNotFound)?;
+        let memory_type = self
+            .find_memory_type(type_bits, required, preferred)
+            .ok_or(Error::MemoryTypeNotFound)?;
         for (index, block) in self.blocks.iter_mut().enumerate() {
             if block.memory_type != memory_type {
                 continue;

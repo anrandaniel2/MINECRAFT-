@@ -57,17 +57,17 @@ impl FrameSet {
                 ..Default::default()
             };
             // SAFETY: One primary buffer from the pool just created.
-            let command_buffers =
-                unsafe { device.allocate_command_buffers(&alloc_info) }
-                    .map_err(|result| Error::vulkan("allocate_command_buffers", result))?;
+            let command_buffers = unsafe { device.allocate_command_buffers(&alloc_info) }
+                .map_err(|result| Error::vulkan("allocate_command_buffers", result))?;
             // SAFETY: Plain semaphore creation on a live device.
-            let image_available = unsafe { device.create_semaphore(&vk::SemaphoreCreateInfo::default(), None) }
-                .map_err(|result| Error::vulkan("create_semaphore", result))?;
+            let image_available =
+                unsafe { device.create_semaphore(&vk::SemaphoreCreateInfo::default(), None) }
+                    .map_err(|result| Error::vulkan("create_semaphore", result))?;
             // SAFETY: Plain semaphore creation on a live device.
-            let render_finished = unsafe { device.create_semaphore(&vk::SemaphoreCreateInfo::default(), None) }
-                .map_err(|result| Error::vulkan("create_semaphore", result))?;
-            let fence_info =
-                vk::FenceCreateInfo::default().flags(vk::FenceCreateFlags::SIGNALED);
+            let render_finished =
+                unsafe { device.create_semaphore(&vk::SemaphoreCreateInfo::default(), None) }
+                    .map_err(|result| Error::vulkan("create_semaphore", result))?;
+            let fence_info = vk::FenceCreateInfo::default().flags(vk::FenceCreateFlags::SIGNALED);
             // SAFETY: Plain fence creation on a live device.
             let fence = unsafe { device.create_fence(&fence_info, None) }
                 .map_err(|result| Error::vulkan("create_fence", result))?;

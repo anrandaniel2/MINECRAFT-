@@ -12,11 +12,7 @@ use crate::error::{Error, Result};
 use crate::vendor::VendorProfile;
 
 /// Compiles WGSL source for one entry point to SPIR-V words under `profile`.
-pub fn compile_wgsl(
-    source: &str,
-    entry_point: &str,
-    profile: &VendorProfile,
-) -> Result<Vec<u32>> {
+pub fn compile_wgsl(source: &str, entry_point: &str, profile: &VendorProfile) -> Result<Vec<u32>> {
     let module = naga::front::wgsl::parse_str(source)
         .map_err(|error| Error::Shader(format!("WGSL parse: {error:?}")))?;
     let info = validate(&module)?;
@@ -50,7 +46,10 @@ pub fn spirv_from_module(
         .map(|entry| entry.stage)
         .ok_or_else(|| Error::Shader(format!("no entry point `{entry_point}`")))?;
     let mut flags = naga::back::spv::WriterFlags::FORCE_POINT_SIZE;
-    flags.set(naga::back::spv::WriterFlags::LABEL_VARYINGS, profile.label_varyings);
+    flags.set(
+        naga::back::spv::WriterFlags::LABEL_VARYINGS,
+        profile.label_varyings,
+    );
     let options = naga::back::spv::Options {
         lang_version: profile.spirv_version,
         flags,

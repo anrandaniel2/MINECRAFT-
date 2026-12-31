@@ -22,10 +22,7 @@ const API_1_3: u32 = vk::make_api_version(0, 1, 3, 0);
 /// Converts a fixed-size Vulkan char array to a Rust string (lossy, NUL-truncated).
 pub(crate) fn fixed_cstr(bytes: &[i8]) -> String {
     let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
-    let slice = bytes[..end]
-        .iter()
-        .map(|&b| b as u8)
-        .collect::<Vec<u8>>();
+    let slice = bytes[..end].iter().map(|&b| b as u8).collect::<Vec<u8>>();
     String::from_utf8_lossy(&slice).into_owned()
 }
 
@@ -135,9 +132,12 @@ pub fn create_instance(
     // SAFETY: Enumerating the loader version only reads loader tables.
     let supported_api = unsafe { entry.enumerate_instance_version() }
         .unwrap_or_else(|_| vk::make_api_version(0, 1, 0, 0));
-    let api_version = REQUESTED_API_VERSION.min(supported_api).max(vk::API_VERSION_1_0);
+    let api_version = REQUESTED_API_VERSION
+        .min(supported_api)
+        .max(vk::API_VERSION_1_0);
     // SAFETY: The byte string is a NUL-terminated literal, valid for the call.
-    let validation_layer = unsafe { CStr::from_bytes_with_nul_unchecked(b"VK_LAYER_KHRONOS_validation\0") };
+    let validation_layer =
+        unsafe { CStr::from_bytes_with_nul_unchecked(b"VK_LAYER_KHRONOS_validation\0") };
     let mut layer_ptrs: Vec<*const std::ffi::c_char> = Vec::new();
     if validation {
         // SAFETY: Reading the available layer list only.
@@ -190,7 +190,11 @@ fn device_extension_names(instance: &Instance, physical_device: vk::PhysicalDevi
 }
 
 /// Reads `VK_KHR_driver_properties` when the device API allows the 1.1 query.
-fn driver_name(instance: &Instance, physical_device: vk::PhysicalDevice, api_version: u32) -> String {
+fn driver_name(
+    instance: &Instance,
+    physical_device: vk::PhysicalDevice,
+    api_version: u32,
+) -> String {
     if api_version < API_1_1 {
         return String::new();
     }
@@ -249,9 +253,8 @@ pub fn select_device(
     for physical_device in devices {
         // SAFETY: Read-only property queries on a device of this instance.
         let properties = unsafe { instance.get_physical_device_properties(physical_device) };
-        let families = unsafe {
-            instance.get_physical_device_queue_family_properties(physical_device)
-        };
+        let families =
+            unsafe { instance.get_physical_device_queue_family_properties(physical_device) };
         let present_support: Vec<bool> = match (surface, surface_loader) {
             (Some(surface), Some(loader)) => families
                 .iter()
@@ -270,8 +273,7 @@ pub fn select_device(
                 .collect(),
             _ => vec![false; families.len()],
         };
-        let (Some(graphics), present, transfer) =
-            queue_family_roles(&families, &present_support)
+        let (Some(graphics), present, transfer) = queue_family_roles(&families, &present_support)
         else {
             continue;
         };
@@ -308,21 +310,25 @@ pub fn select_device(
             multi_draw_indirect: features.multi_draw_indirect != vk::FALSE,
             shader_clip_distance: features.shader_clip_distance != vk::FALSE,
             sampler_anisotropy: features.sampler_anisotropy != vk::FALSE,
-            supports_draw_indirect_count: extensions
-                .iter()
-                .any(|name| name == ash::khr::draw_indirect_count::NAME.to_str().unwrap_or_default()),
+            supports_draw_indirect_count: extensions.iter().any(|name| {
+                name == ash::khr::draw_indirect_count::NAME
+                    .to_str()
+                    .unwrap_or_default()
+            }),
             dynamic_rendering,
             synchronization2,
             timestamp_period: properties.limits.timestamp_period,
             memory_types,
         };
         let score = caps.score();
-        if best.as_ref().is_none_or(|(best_score, _)| score > *best_score) {
+        if best
+            .as_ref()
+            .is_none_or(|(best_score, _)| score > *best_score)
+        {
             best = Some((score, caps));
         }
     }
-    best.map(|(_, caps)| caps)
-        .ok_or(Error::NoSuitableDevice)
+    best.map(|(_, caps)| caps).ok_or(Error::NoSuitableDevice)
 }
 
 /// A created logical device and its queues.
@@ -349,10 +355,8 @@ pub fn create_logical_device(
     if caps.supports_draw_indirect_count {
         extension_names.push(ash::khr::draw_indirect_count::NAME.to_owned());
     }
-    let extension_ptrs: Vec<*const std::ffi::c_char> = extension_names
-        .iter()
-        .map(|name| name.as_ptr())
-        .collect();
+    let extension_ptrs: Vec<*const std::ffi::c_char> =
+        extension_names.iter().map(|name| name.as_ptr()).collect();
     let priorities = [1.0_f32];
     let mut queue_infos = vec![
         vk::DeviceQueueCreateInfo::default()
@@ -388,14 +392,11 @@ pub fn create_logical_device(
     }
     // SAFETY: Queue infos, extension names and features above all describe this
     // physical device (probed in `select_device`) and stay alive for the call.
-    let device = wrap(
-        "create_device",
-        unsafe { instance.create_device(caps.physical_device, &create_info, None) },
-    )?;
+    let device = wrap("create_device", unsafe {
+        instance.create_device(caps.physical_device, &create_info, None)
+    })?;
     // SAFETY: The logical device was just created with these queue families.
-    let graphics_queue = unsafe {
-        device.get_device_queue(caps.graphics_queue_family, 0)
-    };
+    let graphics_queue = unsafe { device.get_device_queue(caps.graphics_queue_family, 0) };
     let present_queue = match caps.present_queue_family {
         Some(family) if family != caps.graphics_queue_family => Some(
             // SAFETY: This family was given queue infos above.
@@ -430,8 +431,7 @@ mod tests {
             family(vk::QueueFlags::GRAPHICS | vk::QueueFlags::COMPUTE),
             family(vk::QueueFlags::GRAPHICS),
         ];
-        let (graphics, present, transfer) =
-            queue_family_roles(&families, &[false, true, true]);
+        let (graphics, present, transfer) = queue_family_roles(&families, &[false, true, true]);
         assert_eq!(graphics, Some(1));
         assert_eq!(present, Some(1), "present prefers the graphics family");
         assert_eq!(transfer, Some(0), "dedicated transfer family");
@@ -457,12 +457,18 @@ mod tests {
 
     #[test]
     fn device_type_ranking_prefers_discrete_then_integrated() {
-        assert!(device_type_score(vk::PhysicalDeviceType::DISCRETE_GPU)
-            > device_type_score(vk::PhysicalDeviceType::INTEGRATED_GPU));
-        assert!(device_type_score(vk::PhysicalDeviceType::INTEGRATED_GPU)
-            > device_type_score(vk::PhysicalDeviceType::VIRTUAL_GPU));
-        assert!(device_type_score(vk::PhysicalDeviceType::VIRTUAL_GPU)
-            > device_type_score(vk::PhysicalDeviceType::OTHER));
+        assert!(
+            device_type_score(vk::PhysicalDeviceType::DISCRETE_GPU)
+                > device_type_score(vk::PhysicalDeviceType::INTEGRATED_GPU)
+        );
+        assert!(
+            device_type_score(vk::PhysicalDeviceType::INTEGRATED_GPU)
+                > device_type_score(vk::PhysicalDeviceType::VIRTUAL_GPU)
+        );
+        assert!(
+            device_type_score(vk::PhysicalDeviceType::VIRTUAL_GPU)
+                > device_type_score(vk::PhysicalDeviceType::OTHER)
+        );
     }
 
     #[test]

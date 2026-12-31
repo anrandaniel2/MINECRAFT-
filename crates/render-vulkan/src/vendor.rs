@@ -78,7 +78,12 @@ impl VendorProfile {
     /// it; an empty name means "unknown", which the Adreno rule above treats
     /// conservatively.
     #[must_use]
-    pub fn for_device(vendor_id: u32, driver_name: &str, device_name: &str, api_version: u32) -> Self {
+    pub fn for_device(
+        vendor_id: u32,
+        driver_name: &str,
+        device_name: &str,
+        api_version: u32,
+    ) -> Self {
         let vendor = if render_api::apple_gpu_identity(vendor_id, driver_name, device_name) {
             GpuVendor::Apple
         } else {
