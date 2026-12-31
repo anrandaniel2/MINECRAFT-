@@ -156,6 +156,7 @@ the prepared visual data to the GPU.
 | `crates/render-model` | `render-model` | Engine-free render data and CPU geometry for actors, equipment and text; use its frame and geometry types. | `client-presentation` prepares data; `render-scene` carries submissions; `render` owns GPU work. |
 | `crates/render-scene` | `render-scene` | Shared ECS render submission resources and frame acknowledgments; use these at the presentation/backend boundary. | `render-model` defines CPU data; `client-presentation` publishes; `render` consumes it. |
 | `crates/render` | `render` | Bevy/wgpu terrain, actor and UI rendering; install its GPU plugins and submit prepared frames. | `meshing` builds CPU terrain; `client-presentation` prepares actors; `client-ui` prepares UI. |
+| `crates/render-vulkan` | `render-vulkan` | Native Vulkan backend foundation: device/queue selection, GPU memory suballocation, pipeline cache, frames and swapchain. See `vulkan-plan.md`. | `meshing` and `render-model` supply CPU data; `shaderpack` supplies validated shader modules; the app owns backend selection. |
 
 ### Launcher and services
 

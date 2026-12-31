@@ -1,0 +1,18 @@
+[package]
+name = "render-vulkan"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[package.metadata.cinnabar]
+platform-specific = ["macos", "windows"]
+
+[dependencies]
+render-api = { path = "../render-api" }
+ash.workspace = true
+naga = { workspace = true, features = ["spv-out"] }
+raw-window-handle.workspace = true
+
+[lints]
+workspace = true
